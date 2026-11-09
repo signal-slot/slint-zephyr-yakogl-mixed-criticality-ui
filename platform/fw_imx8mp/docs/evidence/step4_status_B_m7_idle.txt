@@ -1,0 +1,29 @@
+magic          0x37464153  SAF7
+version        0x00000002
+heartbeat      0x00000029
+uptime_ms      0x00000857
+safety_frame   0x00000000
+render_us      0x00005735
+compose_us     0x0000a849
+compose_px     0x00096000
+fb_safety      0x81008000
+fb_app         0x81408000
+fb_scanout0    0x81808000
+fb_scanout1    0x81c08000
+fb_w           0x00000500
+fb_h           0x00000320
+ui_up          0x00000001
+ui_err         0x00000000
+speed_x10      0x00000151
+gear           0x00000002
+fuel_ml        0x00000f97
+lcdif_flags    0x00000000  
+lcdif_w        0x00000000
+lcdif_h        0x00000000
+lcdif_pitch    0x00000000
+lcdif_fb       0x00000000
+lcdif_prev_fb  0x00000000
+lcdif_flips    0x00000000
+lcdif_wait_us  0x00000000
+lcdif_err      0x00000000  ok
+pwm_cr         0x00000000  backlight OFF

@@ -1,0 +1,41 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * The M7's view of the DDR carveout that dts/mcui-imx8mp_hmp_overlay.dts
+ * reserves for it on the Linux side: 0x8000_0000 + 32 MiB, no-map.
+ * src/m7_mem.h has the whole map and says why each part is where it is.
+ *
+ * The board's _ddr variant gives ddr_code 2 MiB at 0x8000_0000 and ddr_sys
+ * 2 MiB at 0x8020_0000. Only ddr_sys grows here, to 14 MiB, because the Slint
+ * safety layer's UI heap alone is 3 MiB. It stops at 0x8100_0000, where the
+ * status block, the console ring and the three framebuffers begin -- those are
+ * at fixed addresses that Linux knows, not linker-placed, so they must stay
+ * outside the regions Zephyr allocates from.
+ */
+
+/ {
+	chosen {
+		zephyr,ram-console = &ramconsole;
+	};
+
+	soc {
+		/* 0x8020_0000 .. 0x8100_0000: data, bss, heap, stacks */
+		ddr_sys: memory@80200000 {
+			reg = <0x80200000 DT_SIZE_M(14)>;
+		};
+
+		/*
+		 * The console ring, at the fixed address src/m7_mem.h gives.
+		 * It is in the non-cacheable window (src/m7_mpu.c), so Linux
+		 * can read it at any moment with
+		 *   sudo ./mmio_rd 0x81001000 1024 raw
+		 * and the resource table points remoteproc at the same buffer,
+		 * which makes it /sys/kernel/debug/remoteproc/remoteproc0/trace0.
+		 */
+		ramconsole: memory@81001000 {
+			compatible = "zephyr,memory-region";
+			reg = <0x81001000 DT_SIZE_K(16)>;
+			zephyr,memory-region = "RAMCONSOLE";
+		};
+	};
+};

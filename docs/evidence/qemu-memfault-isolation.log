@@ -1,0 +1,148 @@
+*** Booting Zephyr OS build v4.4.0-9848-gaf17c0c8aa2a ***
+[00:00:00.020,000] <inf> supervisor: A53 Supervisor, ABI 1.0, qemu_cortex_a53/qemu_cortex_a53
+[00:00:00.020,000] <inf> app_rt: app runtime: 2 slots, heap 262144 B, surface 1228800 B, 4 threads/app
+[00:00:00.030,000] <inf> plat_sim: platform link: in-image simulation of the R5F platform firmware
+[00:00:00.040,000] <inf> sd_store: fresh card: provisioning embedded packages [hello,t_memfault]
+[00:00:00.050,000] <inf> sd_store: staged 'hello' (10532 B) -> /SD:/apps/hello/a/app.pkg (0)
+[00:00:00.050,000] <inf> sd_store: staged 't_memfault' (9444 B) -> /SD:/apps/t_memfault/a/app.pkg (0)
+[00:00:00.050,000] <inf> sd_store: provisioned 2 app(s)
+[00:00:00.050,000] <inf> sd_store: booting app 'hello' from SD
+[00:00:00.080,000] <inf> app_rt: slot 0: loaded hello v1.0.0 from /SD:/apps/hello/a/app.pkg (key 'dev_ed25519', caps 0x31, text 5888 B)
+[00:00:00.090,000] <inf> app_rt: slot 0 [hello]: EMPTY -> LOADED
+[00:00:00.090,000] <inf> app_rt: slot 0 [hello]: LOADED -> RUNNING
+[00:00:00.090,000] <inf> sd_store: booting app 't_memfault' from SD
+[00:00:00.100,000] <inf> app_rt: slot 1: loaded t_memfault v1.0.0 from /SD:/apps/t_memfault/a/app.pkg (key 'dev_ed25519', caps 0x30, text 5356 B)
+[00:00:00.100,000] <inf> app_rt: slot 1 [t_memfault]: EMPTY -> LOADED
+[00:00:00.100,000] <inf> app_rt: slot 1 [t_memfault]: LOADED -> RUNNING
+[00:00:00.110,000] <inf> supervisor: started 2 app(s) from SD
+[app:hello] hello v1.0.0 starting (restart 0, last fault 0)
+[app:hello] frame 0 t=140 ms
+[app:t_memfault] memfault: will dereference an unmapped address
+[00:00:00.260,000] <err> os:   EC:  0x24 (Data Abort from a lower Exception level, that might be using AArch32 or AArch64)
+[00:00:00.260,000] <err> os:   L1[000] @ 0x40351000 = 0x0000000040344003
+[00:00:00.260,000] <err> os:   L2[000] @ 0x40344000 = 0x0000000000000000
+[00:00:00.260,000] <err> os: >>> ZEPHYR FATAL ERROR 0: CPU exception on CPU 0
+[00:00:00.260,000] <err> os: Current thread: 0x405d9820 (t_memfault)
+[00:00:00.260,000] <wrn> fault: app fault: slot 1 [t_memfault] thread 0x405d9820 reason 0 (user mode) -> terminating app only
+[00:00:00.270,000] <wrn> app_rt: slot 1 [t_memfault]: FAULT 1 recorded (reason 0)
+[00:00:00.270,000] <inf> app_rt: slot 1 [t_memfault]: FAULTED -> RECLAIMING
+[00:00:00.280,000] <inf> app_rt: slot 1 [t_memfault]: resources reclaimed (faults 1, restarts 0)
+[00:00:00.280,000] <inf> app_rt: slot 1 [t_memfault]: RECLAIMING -> WAIT_RESTART
+[00:00:00.280,000] <inf> app_rt: slot 1 [t_memfault]: restart in 500 ms (input gen 1)
+[00:00:00.830,000] <inf> app_rt: slot 1: loaded t_memfault v1.0.0 from /SD:/apps/t_memfault/a/app.pkg (key 'dev_ed25519', caps 0x30, text 5356 B)
+[00:00:00.830,000] <inf> app_rt: slot 1 [t_memfault]: STOPPED -> LOADED
+[00:00:00.830,000] <inf> app_rt: slot 1 [t_memfault]: LOADED -> RUNNING
+[app:t_memfault] memfault: will dereference an unmapped address
+[00:00:00.960,000] <err> os:   EC:  0x24 (Data Abort from a lower Exception level, that might be using AArch32 or AArch64)
+[00:00:00.970,000] <err> os:   L1[000] @ 0x40351000 = 0x0000000040344003
+[00:00:00.970,000] <err> os:   L2[000] @ 0x40344000 = 0x0000000000000000
+[00:00:00.970,000] <err> os: >>> ZEPHYR FATAL ERROR 0: CPU exception on CPU 0
+[00:00:00.970,000] <err> os: Current thread: 0x405d9820 (t_memfault)
+[00:00:00.970,000] <wrn> fault: app fault: slot 1 [t_memfault] thread 0x405d9820 reason 0 (user mode) -> terminating app only
+[00:00:00.970,000] <wrn> app_rt: slot 1 [t_memfault]: FAULT 2 recorded (reason 0)
+[00:00:00.970,000] <inf> app_rt: slot 1 [t_memfault]: FAULTED -> RECLAIMING
+[00:00:00.980,000] <inf> app_rt: slot 1 [t_memfault]: resources reclaimed (faults 2, restarts 1)
+[00:00:00.980,000] <inf> app_rt: slot 1 [t_memfault]: RECLAIMING -> WAIT_RESTART
+[00:00:00.980,000] <inf> app_rt: slot 1 [t_memfault]: restart in 1000 ms (input gen 1)
+[00:00:02.000,000] <inf> app_rt: slot 1: loaded t_memfault v1.0.0 from /SD:/apps/t_memfault/a/app.pkg (key 'dev_ed25519', caps 0x30, text 5356 B)
+[00:00:02.000,000] <inf> app_rt: slot 1 [t_memfault]: STOPPED -> LOADED
+[00:00:02.000,000] <inf> app_rt: slot 1 [t_memfault]: LOADED -> RUNNING
+[app:t_memfault] memfault: will dereference an unmapped address
+[00:00:02.160,000] <err> os:   EC:  0x24 (Data Abort from a lower Exception level, that might be using AArch32 or AArch64)
+[00:00:02.160,000] <err> os:   L1[000] @ 0x40351000 = 0x0000000040344003
+[00:00:02.160,000] <err> os:   L2[000] @ 0x40344000 = 0x0000000000000000
+[00:00:02.160,000] <err> os: >>> ZEPHYR FATAL ERROR 0: CPU exception on CPU 0
+[00:00:02.160,000] <err> os: Current thread: 0x405d9820 (t_memfault)
+[00:00:02.160,000] <wrn> fault: app fault: slot 1 [t_memfault] thread 0x405d9820 reason 0 (user mode) -> terminating app only
+[00:00:02.160,000] <wrn> app_rt: slot 1 [t_memfault]: FAULT 3 recorded (reason 0)
+[00:00:02.160,000] <inf> app_rt: slot 1 [t_memfault]: FAULTED -> RECLAIMING
+[00:00:02.170,000] <inf> app_rt: slot 1 [t_memfault]: resources reclaimed (faults 3, restarts 2)
+[00:00:02.170,000] <inf> app_rt: slot 1 [t_memfault]: RECLAIMING -> WAIT_RESTART
+[00:00:02.170,000] <inf> app_rt: slot 1 [t_memfault]: restart in 2000 ms (input gen 1)
+[app:hello] frame 30 t=2960 ms
+mcui app list
+slot 0: hello        RUNNING      v1.0.0 faults=0 restarts=0 exits=0 frames=38 caps=0x31 src=/SD:/apps/hello/a/app.pkg
+slot 1: t_memfault   WAIT_RESTART v1.0.0 faults=3 restarts=2 exits=0 frames=0 caps=0x00 src=/SD:/apps/t_memfault/a/app.pkg
+uart:~$ [00:00:04.200,000] <inf> app_rt: slot 1: loaded t_memfault v1.0.0 from /SD:/apps/t_memfault/a/app.pkg (key 'dev_ed25519', caps 0x30, text 5356 B)
+[00:00:04.200,000] <inf> app_rt: slot 1 [t_memfault]: STOPPED -> LOADED
+[00:00:04.200,000] <inf> app_rt: slot 1 [t_memfault]: LOADED -> RUNNING
+[app:t_memfault] memfault: will dereference an unmapped address
+[00:00:04.340,000] <err> os:   EC:  0x24 (Data Abort from a lower Exception level, that might be using AArch32 or AArch64)
+[00:00:04.340,000] <err> os:   L1[000] @ 0x40351000 = 0x0000000040344003
+[00:00:04.340,000] <err> os:   L2[000] @ 0x40344000 = 0x0000000000000000
+[00:00:04.340,000] <err> os: >>> ZEPHYR FATAL ERROR 0: CPU exception on CPU 0
+[00:00:04.340,000] <err> os: Current thread: 0x405d9820 (t_memfault)
+[00:00:04.340,000] <wrn> fault: app fault: slot 1 [t_memfault] thread 0x405d9820 reason 0 (user mode) -> terminating app only
+[00:00:04.340,000] <wrn> app_rt: slot 1 [t_memfault]: FAULT 4 recorded (reason 0)
+[00:00:04.340,000] <inf> app_rt: slot 1 [t_memfault]: FAULTED -> RECLAIMING
+[00:00:04.350,000] <inf> app_rt: slot 1 [t_memfault]: resources reclaimed (faults 4, restarts 3)
+[00:00:04.350,000] <inf> app_rt: slot 1 [t_memfault]: RECLAIMING -> WAIT_RESTART
+[00:00:04.350,000] <inf> app_rt: slot 1 [t_memfault]: restart in 4000 ms (input gen 1)
+mcui stats
+loads ok=5 failed=0 reclaims=4 stacks_in_use=1
+display composited=40 app_frames=40 safety_opaque=0
+system heap free=1028552 allocated=20000 max_allocated=29456
+supervisor state=1 heartbeat=42 uptime=4740 ms
+uart:~$ [00:00:05.100,000] <inf> app_rt: slot 0 [hello]: stable
+[app:hello] frame 60 t=5750 ms
+mcui app load t_nocap
+no free slot
+uart:~$ mcui app load hello_badsig
+no free slot
+uart:~$ [00:00:08.370,000] <inf> app_rt: slot 1: loaded t_memfault v1.0.0 from /SD:/apps/t_memfault/a/app.pkg (key 'dev_ed25519', caps 0x30, text 5356 B)
+[00:00:08.370,000] <inf> app_rt: slot 1 [t_memfault]: STOPPED -> LOADED
+[00:00:08.370,000] <inf> app_rt: slot 1 [t_memfault]: LOADED -> RUNNING
+[app:t_memfault] memfault: will dereference an unmapped address
+[app:hello] frame 90 t=8440 ms
+[00:00:08.560,000] <err> os:   EC:  0x24 (Data Abort from a lower Exception level, that might be using AArch32 or AArch64)
+[00:00:08.560,000] <err> os:   L1[000] @ 0x40351000 = 0x0000000040344003
+[00:00:08.560,000] <err> os:   L2[000] @ 0x40344000 = 0x0000000000000000
+[00:00:08.560,000] <err> os: >>> ZEPHYR FATAL ERROR 0: CPU exception on CPU 0
+[00:00:08.570,000] <err> os: Current thread: 0x405d9820 (t_memfault)
+[00:00:08.570,000] <wrn> fault: app fault: slot 1 [t_memfault] thread 0x405d9820 reason 0 (user mode) -> terminating app only
+[00:00:08.570,000] <wrn> app_rt: slot 1 [t_memfault]: FAULT 5 recorded (reason 0)
+[00:00:08.570,000] <inf> app_rt: slot 1 [t_memfault]: FAULTED -> RECLAIMING
+[00:00:08.580,000] <inf> app_rt: slot 1 [t_memfault]: resources reclaimed (faults 5, restarts 4)
+[00:00:08.580,000] <inf> app_rt: slot 1 [t_memfault]: RECLAIMING -> CRASH_LOOP
+[00:00:08.580,000] <inf> app_rt: slot 1 [t_memfault]: restart in 8000 ms (input gen 1)
+mcui app load hello_abi2
+no free slot
+uart:~$ mcui app load t_mmio
+no free slot
+uart:~$ [app:hello] frame 120 t=11230 ms
+mcui app list
+slot 0: hello        RUNNING      v1.0.0 faults=0 restarts=0 exits=0 frames=137 caps=0x31 src=/SD:/apps/hello/a/app.pkg
+slot 1: t_memfault   CRASH_LOOP   v1.0.0 faults=5 restarts=4 exits=0 frames=0 caps=0x00 src=/SD:/apps/t_memfault/a/app.pkg
+uart:~$ mcui plat show
+ignition=1 accel=0 nozzle=0 blink=00 | sim=1 leads=0x7 hr=72 spo2=97
+snapshot gen=229 input_gen=1 warnings=0x0 a53_alive=1 bg_opaque=0 safety_frame=135
+  sensor  0 =        0 valid
+  sensor  1 =        1 valid
+  sensor  2 =     3726 valid
+  sensor  3 =     4000 valid
+  sensor  4 =        0 valid
+  sensor  5 =        0 valid
+  sensor  6 =        0 valid
+  sensor  7 =      800 valid
+  sensor  8 =       72 valid
+  sensor  9 =       97 valid
+  sensor 10 =       15 valid
+  sensor 11 =        7 valid
+uart:~$ [app:hello] frame 150 t=13930 ms
+[app:hello] frame 180 t=16520 ms
+[00:00:16.600,000] <inf> app_rt: slot 1: loaded t_memfault v1.0.0 from /SD:/apps/t_memfault/a/app.pkg (key 'dev_ed25519', caps 0x30, text 5356 B)
+[00:00:16.600,000] <inf> app_rt: slot 1 [t_memfault]: STOPPED -> LOADED
+[00:00:16.600,000] <inf> app_rt: slot 1 [t_memfault]: LOADED -> RUNNING
+[app:t_memfault] memfault: will dereference an unmapped address
+[00:00:16.750,000] <err> os:   EC:  0x24 (Data Abort from a lower Exception level, that might be using AArch32 or AArch64)
+[00:00:16.750,000] <err> os:   L1[000] @ 0x40351000 = 0x0000000040344003
+[00:00:16.750,000] <err> os:   L2[000] @ 0x40344000 = 0x0000000000000000
+[00:00:16.750,000] <err> os: >>> ZEPHYR FATAL ERROR 0: CPU exception on CPU 0
+[00:00:16.750,000] <err> os: Current thread: 0x405d9820 (t_memfault)
+[00:00:16.750,000] <wrn> fault: app fault: slot 1 [t_memfault] thread 0x405d9820 reason 0 (user mode) -> terminating app only
+[00:00:16.750,000] <wrn> app_rt: slot 1 [t_memfault]: FAULT 6 recorded (reason 0)
+[00:00:16.750,000] <inf> app_rt: slot 1 [t_memfault]: FAULTED -> RECLAIMING
+[00:00:16.760,000] <inf> app_rt: slot 1 [t_memfault]: resources reclaimed (faults 6, restarts 5)
+[00:00:16.770,000] <inf> app_rt: slot 1 [t_memfault]: RECLAIMING -> CRASH_LOOP
+[00:00:16.770,000] <inf> app_rt: slot 1 [t_memfault]: restart in 8000 ms (input gen 1)
+[app:hello] frame 210 t=19260 ms

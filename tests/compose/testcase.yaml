@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+tests:
+  mcui.compose:
+    tags: compose m7
+    platform_allow:
+      - native_sim

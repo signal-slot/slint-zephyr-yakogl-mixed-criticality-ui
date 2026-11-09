@@ -1,0 +1,252 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Hardware display path on the MCU R5F (method 2 of docs/display-sharing.md):
+ * this core owns DSS1 -> DSI -> SN65DSI83 -> panel.  The safety layer is
+ * drawn by Slint (display_slint.c) straight into the DSS ARGB8888 plane,
+ * with alpha 0 where the layer is transparent.  The A53 hands finished
+ * frames over by physical address; they are shown on the plane below the
+ * safety layer only while the Supervisor reports the app alive.
+ */
+
+#include "fw.h"
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/cache.h>
+#include <mcui/am62p_dss.h>
+#include <cluster/ipc.h>
+#if DT_NODE_HAS_STATUS(DT_CHOSEN(zephyr_touch), okay)
+#include <zephyr/input/input.h>
+#endif
+
+LOG_MODULE_REGISTER(fw_display, CONFIG_MCUI_FW_LOG_LEVEL);
+
+static const struct device *dss = DEVICE_DT_GET(DT_CHOSEN(zephyr_display));
+static uint32_t *layer;
+static uint32_t layer_w, layer_h, layer_stride;
+static uint32_t frames;
+static uint32_t render_cycles_last, convert_cycles_last;
+static struct cluster_frame last_frame;
+static bool last_alive_rendered;
+static K_SEM_DEFINE(vsync_sem, 0, 1);
+static uint32_t vsync_count;
+
+
+static void dss_vsync_cb(const struct device *dev, void *user)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(user);
+	vsync_count++;
+	k_sem_give(&vsync_sem);
+}
+
+/* Forward every vsync to the A53 so its compositor runs at the panel rate. */
+static void vsync_thread(void *a, void *b, void *c)
+{
+	for (;;) {
+		if (k_sem_take(&vsync_sem, K_MSEC(100)) == 0) {
+			struct cluster_vsync v = { .count = vsync_count,
+						  .app_seq_shown = am62p_dss_app_seq_shown(dss) };
+
+			fw_link_send_vsync(&v);
+		}
+	}
+}
+
+K_THREAD_DEFINE(fw_vsync_tid, 1536, vsync_thread, NULL, NULL, NULL, -1, 0, 0);
+
+int fw_display_init(void)
+{
+	if (!device_is_ready(dss)) {
+		LOG_ERR("DSS not ready: safety layer will not be shown");
+		return -ENODEV;
+	}
+	layer = am62p_dss_safety_buffer(dss, &layer_w, &layer_h, &layer_stride);
+	LOG_INF("safety layer %ux%u ARGB8888 at %p", layer_w, layer_h, layer);
+	if (fw_display_slint_init(layer_w, layer_h) != 0) {
+		LOG_ERR("Slint safety layer failed to start; the panel stays blank");
+		layer = NULL;
+		return -EIO;
+	}
+	(void)am62p_dss_safety_premultiplied(dss, true);
+	am62p_dss_set_vsync_callback(dss, dss_vsync_cb, NULL);
+	return am62p_dss_output_enable(dss, true);
+}
+
+static uint32_t render_deferred;
+
+uint32_t fw_display_render_deferred(void)
+{
+	return render_deferred;
+}
+
+int fw_display_render(struct plat *p)
+{
+	static uint32_t last_gen;
+	static bool last_phase;
+	static int full_frames_left = 2; /* both buffers start blank: paint both fully */
+
+	if (layer == NULL) {
+		return 0;
+	}
+	/* Ownership: the back buffer is ours only once the previous flip has been
+	 * latched; until then it is the one being scanned out.  Try again next tick.
+	 */
+	if (!am62p_dss_safety_back_free(dss)) {
+		render_deferred++;
+		return -EBUSY;
+	}
+	/* Redraw only when the content can have changed: a new platform snapshot
+	 * (10 Hz), the indicator blink phase, or the rich-UI alive state (which
+	 * also switches between band-only and full-screen layouts).  While the app
+	 * is down the card animates, so keep redrawing then.
+	 */
+	bool alive = plat_rich_ui_alive(p);
+	bool changed = p->snap.gen != last_gen || p->indicator_phase != last_phase ||
+		       alive != last_alive_rendered;
+
+	if (alive != last_alive_rendered) {
+		full_frames_left = 2; /* the transition must reach both buffers */
+	}
+	if (!changed && alive && full_frames_left == 0) {
+		return 0;
+	}
+	last_gen = p->snap.gen;
+	last_phase = p->indicator_phase;
+	last_alive_rendered = alive;
+
+	/* Steady state: the buffer is already transparent outside the safety
+	 * elements, so only their boxes are cleared and redrawn.  On a state
+	 * transition both buffers get one full clear/background paint.
+	 */
+	bool full = !alive || full_frames_left > 0;
+
+	if (full_frames_left > 0) {
+		full_frames_left--;
+	}
+	uint32_t *back = am62p_dss_safety_buffer(dss, &layer_w, &layer_h, &layer_stride);
+	uint32_t t0 = k_cycle_get_32();
+
+	if (fw_display_slint_render(p, back, layer_stride / 4, full, alive) <= 0) {
+		/* nothing changed on screen (or the renderer is down): no flip */
+		return 0;
+	}
+	uint32_t t1 = k_cycle_get_32();
+
+	sys_cache_data_flush_range(back, layer_h * layer_stride);
+	(void)am62p_dss_safety_flip(dss);
+	render_cycles_last = t1 - t0;
+	convert_cycles_last = k_cycle_get_32() - t1;
+	frames++;
+	/* The model's frame counter follows the layer that is actually on the
+	 * panel: the Supervisor and the safety layer itself read it as the sign
+	 * that the R5F still draws.
+	 */
+	p->safety_frame++;
+	return 0;
+}
+
+void fw_display_on_frame(const struct cluster_frame *f)
+{
+	if (layer == NULL) {
+		return;
+	}
+	static bool plane_on;
+
+	last_frame = *f;
+	if (!f->app_alive || f->pa == 0) {
+		if (plane_on) {
+			(void)am62p_dss_enable_app_plane(dss, false);
+			plane_on = false;
+		}
+		return;
+	}
+	struct am62p_dss_plane_cfg cfg = {
+		.pa = (uintptr_t)f->pa, .width = f->width, .height = f->height,
+		.stride_bytes = f->stride_bytes, .format = f->format, .seq = f->seq,
+	};
+
+	/* One GO per frame: set_app_buffer commits the new address; enabling the
+	 * plane again would issue a second GO and stall a whole vsync.
+	 */
+	if (am62p_dss_set_app_buffer(dss, &cfg) == 0 && !plane_on) {
+		(void)am62p_dss_enable_app_plane(dss, true);
+		plane_on = true;
+	}
+}
+
+void fw_display_stats(uint32_t *safety_frames, struct am62p_dss_stats *dss_stats,
+		      struct cluster_frame *frame)
+{
+	*safety_frames = frames;
+	LOG_INF("safety render %u us + convert/flush %u us (%u rows), deferred %u",
+		render_cycles_last / 25, convert_cycles_last / 25,
+		PLAT_DISPLAY_H, render_deferred);
+	if (device_is_ready(dss)) {
+		am62p_dss_get_stats(dss, dss_stats);
+	}
+	*frame = last_frame;
+}
+
+#if DT_NODE_HAS_STATUS(DT_CHOSEN(zephyr_touch), okay)
+/* Touch controller owned by this core.  The upstream ILI2132A driver is
+ * interrupt-only and its gpio_add_callback() fails on the R5F (the MCU cannot
+ * take a callback on this GPIO controller), so the device never reports.  We
+ * bypass it and poll the controller over I2C ourselves, forwarding transitions
+ * to the A53 over the link.  Register layout (from the driver): 8 bytes, byte 1
+ * bit 6 = touched, bytes 2..3 = X LE, bytes 4..5 = Y LE.
+ */
+#include <zephyr/drivers/i2c.h>
+#define ILI_IS_TOUCHED 0x40
+
+static const struct i2c_dt_spec touch_i2c = I2C_DT_SPEC_GET(DT_CHOSEN(zephyr_touch));
+static bool touch_down;
+static uint8_t down_polls; /* consecutive polls that read "touched" */
+
+void fw_touch_poll(void)
+{
+	uint8_t buf[8];
+
+	if (!device_is_ready(touch_i2c.bus)) {
+		return;
+	}
+	if (i2c_read_dt(&touch_i2c, buf, sizeof(buf)) < 0) {
+		return; /* controller busy/absent this tick; try again next time */
+	}
+	bool now_down = (buf[1] & ILI_IS_TOUCHED) != 0;
+	uint16_t x = sys_get_le16(&buf[2]);
+	uint16_t y = sys_get_le16(&buf[4]);
+
+	/* A controller that is still starting (after its reset, or as Linux
+	 * left it before a kexec) answers with junk: a "touch" outside the
+	 * panel is not one. A press is also reported only when two polls in a
+	 * row (60 ms) see it, so one bad frame cannot stop the focused app
+	 * (a press with no release is what the Supervisor saw at boot). */
+	if (now_down && (x >= PLAT_DISPLAY_W || y >= PLAT_DISPLAY_H)) {
+		down_polls = 0;
+		return;
+	}
+	if (now_down && !touch_down && ++down_polls < 2) {
+		return;
+	}
+	if (!now_down) {
+		down_polls = 0;
+	}
+
+	if (now_down != touch_down) {
+		struct cluster_touch t = {
+			.type = now_down ? CLUSTER_INPUT_TOUCH_DOWN : CLUSTER_INPUT_TOUCH_UP,
+			.x = x, .y = y,
+		};
+
+		fw_link_send_touch(&t);
+		touch_down = now_down;
+	} else if (now_down) {
+		struct cluster_touch t = {.type = CLUSTER_INPUT_TOUCH_MOVE, .x = x, .y = y};
+
+		fw_link_send_touch(&t);
+	}
+}
+#else
+void fw_touch_poll(void) {}
+#endif

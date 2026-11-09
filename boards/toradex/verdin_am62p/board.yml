@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Verdin AM62P board itself (and its Cortex-A53 target
+# verdin_am62p/am62p54/a53) is yakogl's (https://github.com/signal-slot/yakogl,
+# driver/boards/toradex/verdin_am62p, in the build through yakogl's driver/
+# Zephyr module). This extension adds the files of the MCU R5F target
+# verdin_am62p/am62p54/mcu_r5f0_0, whose cluster soc/ti/k3/soc.yml adds to
+# the AM62P54 SoC. A second board.yml with "name: verdin_am62p" would stop
+# every build that has both modules ("Board(s): {'verdin_am62p'}, defined
+# multiple times").
+board:
+  extend: verdin_am62p

@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Supervisor core: included by the Supervisor application and by the
+# isolation test suite.  The parent sets MCUI_APPS (embedded variants
+# built from apps/) and MCUI_TAMPERED (name;base;mode triples).
+
+set(MCUI_ROOT ${CMAKE_CURRENT_LIST_DIR}/../..)
+include(${MCUI_ROOT}/sdk/cmake/mcui_apps.cmake)
+
+target_sources(app PRIVATE
+  ${CMAKE_CURRENT_LIST_DIR}/app_runtime.c
+  ${CMAKE_CURRENT_LIST_DIR}/fault.c
+  ${CMAKE_CURRENT_LIST_DIR}/syscalls.c
+  ${CMAKE_CURRENT_LIST_DIR}/keys.c
+  ${CMAKE_CURRENT_LIST_DIR}/gpu_service.c
+  ${CMAKE_CURRENT_LIST_DIR}/display.c
+)
+target_sources_ifdef(CONFIG_MCUI_SHELL app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/shell.c)
+# GPU service on the real GPU when the yakogl modules are in the build: the
+# PowerVR driver (yakogl's driver/ module, CONFIG_YAKOGL_DRV_GPU_PVR) and
+# YakoGL (the yakogl root module, CONFIG_YAKOGL)
+if(CONFIG_YAKOGL_DRV_GPU_PVR AND CONFIG_YAKOGL)
+  target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/gpu_gl.c)
+  target_compile_definitions(app PRIVATE MCUI_GPU_GL=1)
+endif()
+target_sources_ifdef(CONFIG_MCUI_SD_STORE app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/sd_store.c)
+# The Slint rich UI drawn by the GPU in the Supervisor (rich_ui.c) and the
+# Rust staticlib it calls (this repository's crate, supervisor/rich_ui)
+if(CONFIG_MCUI_RICH_UI_SLINT)
+  target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/rich_ui.c)
+  include(${CMAKE_CURRENT_LIST_DIR}/rich_ui.cmake)
+endif()
+target_sources_ifdef(CONFIG_MCUI_LINK_SIM app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/link_sim.c)
+target_sources_ifdef(CONFIG_MCUI_LINK_IPM app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/link_ipm.c)
+target_sources_ifdef(CONFIG_MCUI_R5_BOOT app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/r5_boot.c)
+target_sources_ifdef(CONFIG_MCUI_TEXT_GUARD app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/text_guard.c)
+target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+
+mcui_trusted_keys_header(${CMAKE_CURRENT_BINARY_DIR}/trusted_keys.inc)
+
+foreach(a ${MCUI_APPS})
+  mcui_add_app(${a} ${MCUI_ROOT}/apps/${a})
+endforeach()
+foreach(a ${MCUI_RUST_APPS})
+  mcui_add_rust_app(${a} ${MCUI_ROOT}/apps/${a})
+endforeach()
+foreach(t ${MCUI_TAMPERED})
+  string(REPLACE ":" ";" parts ${t})
+  list(GET parts 0 tname)
+  list(GET parts 1 tbase)
+  list(GET parts 2 tmode)
+  mcui_add_tampered(${tname} ${tbase} ${tmode})
+endforeach()
+mcui_finalize_embedded()

@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/ {
+	/* "SD card": 8 MiB RAM disk, formatted FAT at first mount */
+	ramdisk0 {
+		compatible = "zephyr,ram-disk";
+		disk-name = "SD";
+		sector-size = <512>;
+		sector-count = <16384>;
+	};
+};

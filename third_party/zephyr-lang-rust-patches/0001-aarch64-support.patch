@@ -1,0 +1,54 @@
+From 85f380809f8ee5a71314c1afbcd7bc3945118d4d Mon Sep 17 00:00:00 2001
+From: Tasuku Suzuki <tasuku.suzuki@signal-slot.co.jp>
+Date: Fri, 18 Sep 2026 05:22:18 +0900
+Subject: [PATCH] arch: add aarch64 support
+
+Map CONFIG_ARM64 to the aarch64-unknown-none Rust target and let
+RUST_SUPPORTED default to y on ARM64. Without this, CONFIG_RUST cannot be
+set on a Cortex-A board at all: _rust_map_target() knows Cortex-M,
+RISC-V, x86_64, POSIX and Hexagon, and fails the build otherwise.
+
+The target is Tier 2 and ships a prebuilt core and alloc, so an
+application needs no nightly toolchain and no -Z build-std.
+
+Tested on a Toradex Verdin AM62P (four Cortex-A53, CONFIG_SMP=y) booted
+through kexec from Linux: samples/hello_world prints, and
+samples/philosophers runs its threads and prints its statistics. Also on
+qemu_cortex_a53/qemu_cortex_a53/smp with one, two and four CPUs, where
+hello_world, philosophers, bench, blocking, async-philosophers and the
+tests under tests/ all run.
+---
+ CMakeLists.txt | 3 +++
+ Kconfig        | 2 +-
+ 2 files changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index d7f8402..472b9e6 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -39,6 +39,9 @@ function(_rust_map_target)
+     else()
+       message(FATAL_ERROR "Unknown Cortex-M target.")
+     endif()
++  elseif(CONFIG_ARM64)
++    # Cortex-A (AArch64): the same bare-metal target as the no_std UI crates.
++    set(RUST_TARGET "aarch64-unknown-none" PARENT_SCOPE)
+   elseif(CONFIG_RISCV)
+     if(CONFIG_RISCV_ISA_RV64I)
+       # TODO: Should fail if the extensions don't match.
+diff --git a/Kconfig b/Kconfig
+index 2d3eddc..456f89c 100644
+--- a/Kconfig
++++ b/Kconfig
+@@ -7,7 +7,7 @@ menu "Rust Language Support"
+ 
+ config RUST_SUPPORTED
+ 	bool
+-	default y if ((CPU_CORTEX_M || \
++	default y if ((CPU_CORTEX_M || ARM64 || \
+ 				(RISCV && !RISCV_ISA_RV32E && !RISCV_ISA_RV128I) || \
+ 				(ARCH_POSIX && 64BIT) || \
+ 				HEXAGON) && \
+-- 
+2.55.0
+

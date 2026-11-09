@@ -1,0 +1,8 @@
+[00:00:00.030,000] <inf> display: touch device virtio-input: ready
+[00:00:07.050,000] <inf> display: input: dev virtio-input type 3 code 0 value 499
+[00:00:07.050,000] <inf> display: input: dev virtio-input type 3 code 1 value 299
+[00:00:07.050,000] <inf> display: input: dev virtio-input type 1 code 272 value 1
+[00:00:07.050,000] <inf> display: input: dev virtio-input type 1 code 272 value 0
+[app:hello] touch type 1 at 499,299
+[app:hello] touch type 3 at 499,299
+[00:00:10.070,000] <inf> display: input: dev virtio-input type 3 code 0 value 99

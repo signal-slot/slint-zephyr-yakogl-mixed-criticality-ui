@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: Apache-2.0
+
+menu "Mixed-criticality application platform"
+
+config MCUI_MONOCYPHER
+	bool "Monocypher (Ed25519, SHA-512, BLAKE2b)"
+	help
+	  Vendored Monocypher 4.x, used for package signature verification.
+
+config MCUI_PKG
+	bool "Signed application package parsing and verification"
+	select MCUI_MONOCYPHER
+
+config MCUI_PLATFORM_CORE
+	bool "Platform core (safety state and heartbeat monitor)"
+
+config MCUI_DISPLAY_CALC
+	bool "Display path register calculations (DSS VP, Cadence DSI/DPHY, SN65DSI83)"
+
+config MCUI_TISCI_POLL
+	bool "Polling TISCI client over the K3 secure proxy"
+	default y
+	depends on DT_HAS_MCUI_TISCI_POLL_ENABLED
+
+if MCUI_TISCI_POLL
+config MCUI_TISCI_POLL_INIT_PRIORITY
+	int "Init priority (PRE_KERNEL_1, after the console, before the system timer)"
+	default 80
+module = MCUI_TISCI_POLL
+module-str = tisci_poll
+source "subsys/logging/Kconfig.template.log_config"
+endif
+
+config MCUI_TISCI_ZEPHYR
+	bool "mcui_tisci_* API on Zephyr's TISCI driver"
+	default y
+	depends on TISCI && !MCUI_TISCI_POLL
+	help
+	  Implements include/mcui/tisci_poll.h on top of the interrupt-driven
+	  TISCI driver (ti,k2g-sci), so the display drivers run unchanged on the
+	  A53. The MCU R5F uses the polling client instead.
+
+config MCUI_TISCI_POWER_ON
+	bool "Power on a list of TISCI devices at boot"
+	default y
+	depends on DT_HAS_MCUI_TISCI_POWER_ON_ENABLED
+	depends on MCUI_TISCI_ZEPHYR
+
+if MCUI_TISCI_POWER_ON
+config MCUI_TISCI_POWER_ON_INIT_PRIORITY
+	int "Init priority (after TISCI, before GPIO and I2C)"
+	default 46
+module = MCUI_TISCI_POWER_ON
+module-str = tisci_power_on
+source "subsys/logging/Kconfig.template.log_config"
+endif
+
+config MCUI_DSS_AM62P
+	bool "AM62P DSS driver (safety layer + application plane, VP -> DSI)"
+	default y
+	depends on DT_HAS_MCUI_AM62P_DSS_ENABLED
+	select MCUI_DISPLAY_CALC
+	select DISPLAY
+
+if MCUI_DSS_AM62P
+config MCUI_DSS_AM62P_INIT_PRIORITY
+	int "Init priority"
+	default 80
+module = MCUI_DSS
+module-str = dss
+source "subsys/logging/Kconfig.template.log_config"
+endif
+
+config MCUI_DSI_CDNS_J721E
+	bool "Cadence DSI host + D-PHY as found on TI K3 (J721E/AM62P)"
+	default y
+	depends on DT_HAS_MCUI_CDNS_DSI_J721E_ENABLED
+	select MCUI_DISPLAY_CALC
+	select MIPI_DSI
+
+if MCUI_DSI_CDNS_J721E
+config MCUI_DSI_CDNS_J721E_INIT_PRIORITY
+	int "Init priority"
+	default 70
+module = MCUI_DSI
+module-str = dsi
+source "subsys/logging/Kconfig.template.log_config"
+endif
+
+config MCUI_PANEL_SN65DSI83
+	bool "LVDS panel behind a TI SN65DSI83 DSI-to-LVDS bridge"
+	default y
+	depends on DT_HAS_MCUI_SN65DSI83_LVDS_PANEL_ENABLED
+	select MCUI_DISPLAY_CALC
+	select I2C
+	select GPIO
+
+if MCUI_PANEL_SN65DSI83
+config MCUI_PANEL_SN65DSI83_INIT_PRIORITY
+	int "Init priority"
+	default 90
+module = MCUI_PANEL
+module-str = panel
+source "subsys/logging/Kconfig.template.log_config"
+endif
+
+# The PowerVR BXS-4-64 GPU driver (CONFIG_YAKOGL_DRV_GPU_PVR) and YakoGL
+# (CONFIG_YAKOGL) come from a yakogl checkout
+# (https://github.com/signal-slot/yakogl, YAKOGL_DIR), whose driver/ and root
+# modules scripts/env.sh lists in MCUI_EXTRA_MODULES. The driver/ module also
+# defines the Verdin AM62P board and the AM62P54 SoC with its A53 cluster;
+# this repository extends them with the MCU R5F (boards/, soc/).
+
+config MCUI_APP_API
+	bool "Application capability API (system calls)"
+	depends on USERSPACE
+	help
+	  Registers include/mcui/app_api.h as a syscall header.  The
+	  implementations (z_impl_*) live in the Supervisor.
+
+endmenu

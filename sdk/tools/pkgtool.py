@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Application package tool.
+
+  pkgtool.py keygen  --out-key KEY.pem --out-pub KEY.pub
+  pkgtool.py keyid   --pub KEY.pub
+  pkgtool.py sign    --key KEY.pem --manifest app.json --elf app.llext --out app.pkg [--assets FILE]
+  pkgtool.py verify  --pub KEY.pub app.pkg
+  pkgtool.py inspect app.pkg
+  pkgtool.py tamper  --mode {elf,manifest,signature,key} --in app.pkg --out bad.pkg
+  pkgtool.py header  --pub KEY.pub --name NAME   (emit a C initializer for a trusted key)
+
+The binary layout mirrors include/mcui/pkg.h and is checked against it by
+tests/pkg.  Only the Ed25519 private key is needed to sign; the platform
+only ever embeds public keys.
+"""
+import argparse
+import hashlib
+import json
+import struct
+import sys
+
+MAGIC = b"MCUIPKG1"
+FORMAT_VERSION = 1
+ABI = (1, 0)
+
+CAPS = {
+    "display": 1 << 0,
+    "input": 1 << 1,
+    "sensor": 1 << 2,
+    "storage": 1 << 3,
+    "time": 1 << 4,
+    "log": 1 << 5,
+    "gpu": 1 << 6,
+    "threads": 1 << 7,
+}
+RESTART = {"always": 0, "on_fault": 1, "never": 2}
+
+# struct mcui_pkg_manifest (packed)
+MANIFEST_FMT = "<32s3III IIIIII Q32sI7I".replace(" ", "")
+MANIFEST_SIZE = struct.calcsize(MANIFEST_FMT)  # 148
+# header prefix before the manifest
+PREFIX_FMT = "<8sIIIIII8s"
+PREFIX_SIZE = struct.calcsize(PREFIX_FMT)  # 40
+HASH_LEN = 64
+SIG_LEN = 64
+HEADER_SIZE = PREFIX_SIZE + MANIFEST_SIZE + HASH_LEN + SIG_LEN  # 316
+SIGNED_LEN = HEADER_SIZE - SIG_LEN
+
+
+def _ed25519():
+    try:
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+        from cryptography.hazmat.primitives import serialization
+    except ImportError:
+        sys.exit("pkgtool: python package 'cryptography' is required (pip install cryptography)")
+    return ed25519, serialization
+
+
+def load_private(path):
+    ed25519, serialization = _ed25519()
+    with open(path, "rb") as f:
+        key = serialization.load_pem_private_key(f.read(), password=None)
+    if not isinstance(key, ed25519.Ed25519PrivateKey):
+        sys.exit("pkgtool: key is not Ed25519")
+    return key
+
+
+def load_public(path):
+    ed25519, serialization = _ed25519()
+    with open(path, "r") as f:
+        raw = bytes.fromhex(f.read().strip())
+    return ed25519.Ed25519PublicKey.from_public_bytes(raw), raw
+
+
+def key_id(pub_raw):
+    return hashlib.sha512(pub_raw).digest()[:8]
+
+
+def cstr(s, n):
+    b = s.encode()
+    if len(b) >= n:
+        sys.exit(f"pkgtool: string too long (max {n - 1}): {s}")
+    return b
+
+
+def parse_version(v):
+    parts = [int(x) for x in str(v).split(".")]
+    while len(parts) < 3:
+        parts.append(0)
+    return parts[:3]
+
+
+def build_manifest(m):
+    caps = 0
+    for c in m.get("capabilities", []):
+        if c not in CAPS:
+            sys.exit(f"pkgtool: unknown capability {c}")
+        caps |= CAPS[c]
+    abi = m.get("abi", list(ABI))
+    ver = parse_version(m["version"])
+    return struct.pack(
+        MANIFEST_FMT,
+        cstr(m["app_id"], 32),
+        ver[0], ver[1], ver[2],
+        int(abi[0]), int(abi[1]),
+        int(m.get("heap_bytes", 65536)),
+        int(m.get("stack_bytes", 16384)),
+        int(m.get("max_threads", 1)),
+        int(m.get("surface_bytes", 0)),
+        int(m.get("gpu_mem_bytes", 0)),
+        int(m.get("gpu_max_contexts", 0)),
+        caps,
+        cstr(m.get("entry", "cluster_app_main"), 32),
+        RESTART[m.get("restart_policy", "always")],
+        0, 0, 0, 0, 0, 0, 0,
+    )
+
+
+def unpack_manifest(b):
+    f = struct.unpack(MANIFEST_FMT, b)
+    caps = [n for n, v in CAPS.items() if f[12] & v]
+    return {
+        "app_id": f[0].split(b"\0", 1)[0].decode(),
+        "version": f"{f[1]}.{f[2]}.{f[3]}",
+        "abi": [f[4], f[5]],
+        "heap_bytes": f[6], "stack_bytes": f[7], "max_threads": f[8],
+        "surface_bytes": f[9], "gpu_mem_bytes": f[10], "gpu_max_contexts": f[11],
+        "capabilities": caps,
+        "entry": f[13].split(b"\0", 1)[0].decode(),
+        "restart_policy": [k for k, v in RESTART.items() if v == f[14]][0],
+    }
+
+
+def cmd_keygen(a):
+    ed25519, serialization = _ed25519()
+    k = ed25519.Ed25519PrivateKey.generate()
+    with open(a.out_key, "wb") as f:
+        f.write(k.private_bytes(serialization.Encoding.PEM,
+                                serialization.PrivateFormat.PKCS8,
+                                serialization.NoEncryption()))
+    raw = k.public_key().public_bytes(serialization.Encoding.Raw,
+                                      serialization.PublicFormat.Raw)
+    with open(a.out_pub, "w") as f:
+        f.write(raw.hex() + "\n")
+    print(f"key id {key_id(raw).hex()}")
+
+
+def cmd_keyid(a):
+    _, raw = load_public(a.pub)
+    print(key_id(raw).hex())
+
+
+def cmd_header(a):
+    _, raw = load_public(a.pub)
+    kid = ", ".join(f"0x{b:02x}" for b in key_id(raw))
+    pk = ", ".join(f"0x{b:02x}" for b in raw)
+    print("/* generated by pkgtool.py header */")
+    print(f"{{ .name = \"{a.name}\", .key_id = {{ {kid} }},")
+    print(f"  .pubkey = {{ {pk} }} }},")
+
+
+def cmd_sign(a):
+    key = load_private(a.key)
+    pub_raw = key.public_key().public_bytes_raw()
+    with open(a.manifest) as f:
+        m = json.load(f)
+    with open(a.elf, "rb") as f:
+        elf = f.read()
+    assets = b""
+    if a.assets:
+        with open(a.assets, "rb") as f:
+            assets = f.read()
+    manifest = build_manifest(m)
+    elf_off = HEADER_SIZE
+    assets_off = elf_off + len(elf)
+    prefix = struct.pack(PREFIX_FMT, MAGIC, FORMAT_VERSION, HEADER_SIZE,
+                         elf_off, len(elf), assets_off, len(assets), key_id(pub_raw))
+    content_hash = hashlib.sha512(elf + assets).digest()
+    signed = prefix + manifest + content_hash
+    assert len(signed) == SIGNED_LEN
+    sig = key.sign(signed)
+    with open(a.out, "wb") as f:
+        f.write(signed + sig + elf + assets)
+    print(f"wrote {a.out}: app {m['app_id']} v{m['version']} elf {len(elf)} B assets {len(assets)} B")
+
+
+def parse_pkg(data):
+    if len(data) < HEADER_SIZE:
+        raise ValueError("short file")
+    prefix = struct.unpack(PREFIX_FMT, data[:PREFIX_SIZE])
+    magic, fmt, hsize, elf_off, elf_size, assets_off, assets_size, kid = prefix
+    if magic != MAGIC or fmt != FORMAT_VERSION or hsize != HEADER_SIZE:
+        raise ValueError("bad magic/version/header size")
+    manifest = data[PREFIX_SIZE:PREFIX_SIZE + MANIFEST_SIZE]
+    h = data[PREFIX_SIZE + MANIFEST_SIZE:PREFIX_SIZE + MANIFEST_SIZE + HASH_LEN]
+    sig = data[SIGNED_LEN:HEADER_SIZE]
+    if elf_off + elf_size > len(data) or assets_off + assets_size > len(data):
+        raise ValueError("sizes exceed file")
+    return {
+        "key_id": kid, "elf": data[elf_off:elf_off + elf_size],
+        "assets": data[assets_off:assets_off + assets_size],
+        "manifest": unpack_manifest(manifest), "content_hash": h, "signature": sig,
+        "signed": data[:SIGNED_LEN],
+    }
+
+
+def cmd_inspect(a):
+    with open(a.pkg, "rb") as f:
+        p = parse_pkg(f.read())
+    out = dict(p["manifest"])
+    out["key_id"] = p["key_id"].hex()
+    out["elf_size"] = len(p["elf"])
+    out["assets_size"] = len(p["assets"])
+    out["content_hash"] = p["content_hash"].hex()
+    out["hash_ok"] = hashlib.sha512(p["elf"] + p["assets"]).digest() == p["content_hash"]
+    print(json.dumps(out, indent=2))
+
+
+def cmd_verify(a):
+    pub, raw = load_public(a.pub)
+    with open(a.pkg, "rb") as f:
+        p = parse_pkg(f.read())
+    if p["key_id"] != key_id(raw):
+        sys.exit("verify: key id mismatch")
+    try:
+        pub.verify(p["signature"], p["signed"])
+    except Exception:
+        sys.exit("verify: BAD SIGNATURE")
+    if hashlib.sha512(p["elf"] + p["assets"]).digest() != p["content_hash"]:
+        sys.exit("verify: content hash mismatch")
+    print("verify: OK")
+
+
+def cmd_tamper(a):
+    with open(a.inp, "rb") as f:
+        data = bytearray(f.read())
+    if a.mode == "elf":
+        data[HEADER_SIZE + 16] ^= 0xFF
+    elif a.mode == "manifest":
+        # bump heap_bytes inside the signed manifest without re-signing
+        off = PREFIX_SIZE + 32 + 12 + 8
+        data[off] ^= 0x01
+    elif a.mode == "signature":
+        data[SIGNED_LEN + 3] ^= 0x80
+    elif a.mode == "key":
+        data[PREFIX_SIZE - 8] ^= 0x01
+    with open(a.out, "wb") as f:
+        f.write(data)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("keygen"); s.add_argument("--out-key", required=True); s.add_argument("--out-pub", required=True); s.set_defaults(fn=cmd_keygen)
+    s = sub.add_parser("keyid"); s.add_argument("--pub", required=True); s.set_defaults(fn=cmd_keyid)
+    s = sub.add_parser("header"); s.add_argument("--pub", required=True); s.add_argument("--name", required=True); s.set_defaults(fn=cmd_header)
+    s = sub.add_parser("sign"); s.add_argument("--key", required=True); s.add_argument("--manifest", required=True)
+    s.add_argument("--elf", required=True); s.add_argument("--out", required=True); s.add_argument("--assets"); s.set_defaults(fn=cmd_sign)
+    s = sub.add_parser("verify"); s.add_argument("--pub", required=True); s.add_argument("pkg"); s.set_defaults(fn=cmd_verify)
+    s = sub.add_parser("inspect"); s.add_argument("pkg"); s.set_defaults(fn=cmd_inspect)
+    s = sub.add_parser("tamper"); s.add_argument("--mode", choices=["elf", "manifest", "signature", "key"], required=True)
+    s.add_argument("--in", dest="inp", required=True); s.add_argument("--out", required=True); s.set_defaults(fn=cmd_tamper)
+    a = ap.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

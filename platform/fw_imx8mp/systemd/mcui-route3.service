@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Put the board into route 3 at every boot: the Cortex-M7 takes the panel, so
+# the A53 is free to be kexec'd into Zephyr and publish frames into the shared
+# ring. scripts/install_route3.sh installs this; docs/step6-a53-producer.md is
+# the write-up.
+#
+# Why this has to be a boot unit and not something a session runs: the A53
+# demo run ends in a PSCI SYSTEM_RESET, which resets the whole SoC and takes
+# the M7 down with it. Every run therefore starts from a cold Torizon boot,
+# and the M7 has to be back before the next kexec. Making that a boot unit is
+# also what keeps the recurring test loop inside what the agent sessions may
+# do: they can kexec and read, and they never need a privileged write.
+
+[Unit]
+Description=Route 3: hand the panel to the Cortex-M7
+Documentation=file:/home/torizon/mcui/route3_boot.sh
+# The script waits for the demo container to be scanning out, so this only
+# has to be late enough that docker exists to be asked.
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+# The state it creates -- a paused demo and a running M7 -- lasts until the
+# next reset, so systemd should treat the unit as active once it succeeds.
+RemainAfterExit=yes
+ExecStart=/home/torizon/mcui/route3_boot.sh
+# Its own wait for Linux to start scanning out is 180 s; give it room to
+# report a failure rather than being killed in the middle of one.
+TimeoutStartSec=300
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

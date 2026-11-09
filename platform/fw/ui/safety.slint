@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// The safety layer of the meter cluster, drawn by the platform core (MCU R5F
+// on the AM62P, Cortex-M7 on the i.MX8MP) with Slint's software renderer into
+// the overlay plane. It is the Slint form of the cluster design that the
+// hand-written C renderer (lib/platform_core/safety_render.c, removed
+// 2026-09-21) used to draw: only the elements that must survive the rich UI
+// (speed, gear, READY, fuel, the turn/lights/engine/fuel telltales) at their
+// places in the shared design, everything else transparent. While no
+// application is alive the background and the dial frames are drawn here too,
+// so the picture loses its decoration but nothing moves.
+//
+// Every coordinate comes from `Layout`, generated from
+// include/cluster/ui_layout.h for the panel this firmware is built for, and the
+// rich UI imports the same file. The layer therefore fills the whole panel and
+// its elements land on the rich UI's at the pixel, on 1024x600 and 1280x800
+// alike -- it is not a 1024x600 window placed somewhere in a larger frame.
+import { Layout, SafetyFontSeeds } from "cluster-layout.slint";
+import { Theme } from "theme.slint";
+import { TickRing, ScaleNumbers, TurnArrow, LowBeamLamp, EngineLamp, FuelLamp, ArcStroke } from "gauge-parts.slint";
+
+component CText inherits Text {
+    in property <length> cx;
+    in property <length> ty;
+    x: root.cx - self.width / 2;
+    y: root.ty;
+    horizontal-alignment: center;
+    vertical-alignment: top;
+}
+
+component RText inherits Text {
+    in property <length> rx;
+    in property <length> ty;
+    x: root.rx - self.width;
+    y: root.ty;
+    horizontal-alignment: right;
+    vertical-alignment: top;
+}
+
+// One vital of the medical monitor: its tile, label, unit and value, flashing
+// while its alarm is on.
+component VitalTile inherits Rectangle {
+    in property <int> index;
+    in property <string> label;
+    in property <string> unit;
+    in property <color> colour;
+    in property <int> value;
+    in property <bool> valid;
+    in property <bool> alarm;
+    in property <bool> blink;
+    x: Layout.md-col-x; y: root.index == 0 ? Layout.md-tile0-y : root.index == 1 ? Layout.md-tile1-y : Layout.md-tile2-y;
+    width: Layout.w - Layout.md-col-x; height: root.index == 0 ? Layout.md-tile0-h : root.index == 1 ? Layout.md-tile1-h : Layout.md-tile2-h;
+    background: root.alarm && root.blink ? #FF443830 : transparent;
+    Text { x: 16 * Layout.u; y: Layout.md-wave-label-dy; text: root.label; color: root.colour; font-size: Layout.label; font-weight: Layout.semibold; }
+    Text { x: 16 * Layout.u; y: Layout.md-unit-dy; text: root.unit; color: root.colour.with-alpha(0.63); font-size: Layout.small; font-weight: Layout.regular; }
+    // the value right-aligned and centred down the tile: the HR tile spans
+    // the three ECG channels, and the value belongs in the middle of them
+    Text {
+        x: 0; y: 0; width: Layout.md-value-rx - Layout.md-col-x; height: parent.height;
+        horizontal-alignment: right; vertical-alignment: center;
+        text: root.valid ? root.value : "--"; color: root.alarm ? Layout.red : root.colour;
+        font-size: Layout.vitals; font-weight: Layout.semibold;
+    }
+}
+
+export component SafetyWindow inherits Window {
+    width: Layout.w;
+    height: Layout.h;
+    default-font-family: Theme.font;
+    // transparent while the application paints the background underneath;
+    // the background picture alone when the firmware renders that (below)
+    background: root.background-only ? Layout.bg-top
+              : root.alive ? transparent : root.scene == 1 ? #000000
+              : root.flat-background ? Layout.bg-bottom
+              : @linear-gradient(180deg, Layout.bg-top 0%, Layout.bg-bottom 100%);
+    // The flat bottom colour instead of the gradient while no application is
+    // alive: the i.MX8MP's route-3 cluster draws its own background flat in
+    // that colour, so the panel keeps one background whichever core paints
+    // it; and the gradient's per-pixel interpolation and dither were about
+    // 80 % of the M7's 60 ms repaint when the A53 goes away (PC profile,
+    // 2026-11-05). Set by the firmware (safety_ui_set_flat_background).
+    in property <bool> flat-background: false;
+    // The application under the layer draws the fuel gauge itself (above).
+    in property <bool> app-draws-fuel: false;
+
+    // The cluster's background picture and nothing else. The i.MX8MP M7
+    // renders it ONCE at boot into a buffer of its own, which the A53 draws
+    // under its rich UI every frame (include/cluster/frame_ring.h, the M7's
+    // page); every element below is hidden while it is set. It is the
+    // gradient the safety layer paints itself when no application is alive,
+    // so the panel looks the same whichever core put the background there.
+    in property <bool> background-only: false;
+    // Flipped by safety_ui_render() for a full render: the rectangle below
+    // draws nothing either way (alpha 0) but its change makes the whole
+    // window dirty. Not RepaintBufferType::NewBuffer: changing the repaint
+    // type clears the renderer's item cache (SoftwareRenderer::
+    // set_repaint_buffer_type), and the two renders after every full one
+    // then redrew the whole window again -- 33 and 40 ms on the second and
+    // third frames of a cold start (fb10, 2026-11-06).
+    in property <bool> refresh-phase: false;
+    Rectangle {
+        x: 0; y: 0; width: Layout.w; height: Layout.h;
+        background: root.refresh-phase ? #00000100 : transparent;
+    }
+    //
+    // Drawn as one solid row per pixel, not as a gradient brush, for two
+    // reasons found on 2026-10-03. As the window's background the software
+    // renderer fills a gradient with its first colour only (flat bg-top). As a
+    // Rectangle's @linear-gradient it crashes the M7: for a vertical gradient
+    // the renderer's `(255 * size_x) / start` is guarded by `start == 0`, but
+    // the compiler hoists the division above the guard -- harmless on a core
+    // whose SDIV returns 0, a usage fault ("division by zero") on this one,
+    // where Zephyr turns on SCB->CCR.DIV_0_TRP. The rows render the same
+    // picture once, at boot, and are gone again when the property clears.
+    property <int> bg-rows: Math.round(Layout.h / 1px);
+    if root.background-only: Rectangle {
+        x: 0; y: 0; width: Layout.w; height: Layout.h;
+        background: Layout.bg-top;
+        for row in root.bg-rows: Rectangle {
+            x: 0; y: row * 1px; width: Layout.w; height: 1px;
+            background: Layout.bg-bottom.mix(Layout.bg-top, row / Math.max(1, root.bg-rows - 1));
+        }
+    }
+
+    // ---- inputs (struct safety_ui_state, platform/fw/src/display_slint.c) ----
+    in property <int> speed_x10: 0;
+    in property <bool> speed_valid: false;
+    in property <int> gear: 0;             // -1 = R, 0 = N, 1.. = D<n>
+    in property <bool> gear_valid: false;
+    in property <int> fuel_ml: 0;
+    in property <bool> fuel_valid: false;
+    in property <int> tank_ml: 45000;
+    in property <bool> turn_left: false;   // indicator state (the blink is blink-fast)
+    in property <bool> turn_right: false;
+    in property <bool> lights: false;      // engine running: low beam on
+    in property <bool> ready: false;       // engine running: READY pill
+    in property <bool> engine_warn: false;
+    in property <bool> fuel_low: false;
+    in property <bool> fuel_empty: false;
+    in property <bool> blink-fast: false;  // indicator phase
+    in property <bool> blink-slow: false;  // 1 Hz, fuel-empty lamp and segments
+    in property <bool> alive: false;       // a rich-UI application is running
+    in property <bool> app-ever-alive: false;
+    in property <int> safety-frame: 0;
+    // the design of the running application: 0 = meter cluster, 1 = medical monitor
+    in property <int> scene: 0;
+    // medical monitor design: the current vitals and alarms
+    in property <int> hr: 0;
+    in property <bool> hr_valid: false;
+    in property <int> spo2: 0;
+    in property <bool> spo2_valid: false;
+    in property <int> resp: 0;
+    in property <bool> resp_valid: false;
+    in property <bool> lead_off: false;
+    in property <bool> signal_invalid: false;
+    in property <bool> hr_limit: false;
+    in property <bool> spo2_low: false;
+
+    // The compiler embeds bitmap glyphs only for sizes and weights it sees as
+    // literals, so the faces are declared by a generated component (one per
+    // panel) rather than by hand here.
+    SafetyFontSeeds { }
+
+    property <string> speed-text: root.speed_valid ? Math.floor((root.speed_x10 + 5) / 10) : "--";
+    property <string> gear-text: !root.gear_valid ? "-" : root.gear < 0 ? "R" : root.gear == 0 ? "N" : "D" + root.gear;
+    property <string> litres: root.fuel_valid
+        ? Math.floor(root.fuel_ml / 1000) + "." + Math.floor(Math.mod(root.fuel_ml, 1000) / 100) + " L"
+        : "-- L";
+    property <color> seg-lit: root.fuel_empty ? (root.blink-slow ? Layout.red : Theme.seg-off)
+                            : root.fuel_low ? Layout.amber : Layout.accent;
+    property <color> litres-colour: root.fuel_empty ? Layout.red : root.fuel_low ? Layout.amber : Layout.text;
+
+    // ------------------------------------------- medical monitor
+    // The safe core's part of the monitor design (ui_layout.h "medical"): the
+    // three vital tiles and the status pills; the waveforms are the app's.
+    if !root.background-only && root.scene == 1: Rectangle {
+        if !root.alive: Rectangle {
+            CText { cx: Layout.md-caption-cx; ty: Layout.md-caption-y; text: "WAVEFORMS UNAVAILABLE"; color: Layout.text2; font-size: Layout.label; font-weight: Layout.semibold; }
+            CText { cx: Layout.md-caption-cx; ty: Layout.md-caption-y + Layout.caption-sub-dy; text: "full UI restarting -- current values are live"; color: Layout.dim; font-size: Layout.small; font-weight: Layout.regular; }
+            for i in 3: Rectangle {
+                x: Layout.md-caption-cx - 22 * Layout.u + i * 18 * Layout.u;
+                y: Layout.md-caption-y + Layout.caption-dot-dy;
+                width: 10 * Layout.u; height: 10 * Layout.u; border-radius: 5 * Layout.u;
+                background: Math.mod(Math.floor(root.safety-frame / 8), 3) == i ? Layout.text : Theme.seg-off;
+            }
+        }
+        // the rule down the left of the numeric column, and one across each tile
+        Rectangle { x: Layout.md-col-x; y: Layout.md-tile-y; width: 1 * Layout.u; height: Layout.h - Layout.md-tile-y; background: Layout.hairline; }
+        // across the bottom of each tile, on the same row as the rule under
+        // the waveform channel beside it (none on top: the top bar's rule is
+        // there)
+        for i in 3: Rectangle {
+            x: Layout.md-rule-x;
+            y: (i == 0 ? Layout.md-tile0-y + Layout.md-tile0-h : i == 1 ? Layout.md-tile1-y + Layout.md-tile1-h : Layout.md-tile2-y + Layout.md-tile2-h) - 1 * Layout.u;
+            width: Layout.md-rule-w; height: 1 * Layout.u;
+            background: Layout.hairline;
+        }
+        // three tiles, not a repeater over a model of the three: a model
+        // literal that reads the values is rebuilt whenever one of them
+        // changes, so one new heart rate dirtied all three tiles
+        VitalTile { index: 0; label: "HR"; unit: "bpm"; colour: Layout.md-hr; value: root.hr; valid: root.hr_valid; alarm: root.hr_limit; blink: root.blink-slow; }
+        VitalTile { index: 1; label: "SpO2"; unit: "%"; colour: Layout.md-spo2; value: root.spo2; valid: root.spo2_valid; alarm: root.spo2_low; blink: root.blink-slow; }
+        VitalTile { index: 2; label: "RESP"; unit: "/min"; colour: Layout.md-resp; value: root.resp; valid: root.resp_valid; alarm: false; blink: root.blink-slow; }
+        if root.lead_off: Rectangle {
+            x: Layout.md-pill-x; y: Layout.md-pill-y; width: Layout.md-pill-w; height: Layout.md-pill-h;
+            border-radius: Layout.md-pill-h / 2; background: Layout.red;
+            Text { text: "LEAD OFF"; color: #000000; font-size: Layout.small; font-weight: Layout.regular; horizontal-alignment: center; vertical-alignment: center; width: Layout.md-pill-w; height: Layout.md-pill-h; }
+        }
+        if root.signal_invalid: Rectangle {
+            x: Layout.md-pill-x + (root.lead_off ? Layout.md-pill-dx : 0px); y: Layout.md-pill-y;
+            width: Layout.md-pill-w; height: Layout.md-pill-h;
+            border-radius: Layout.md-pill-h / 2; background: Layout.amber;
+            Text { text: "SIGNAL"; color: #000000; font-size: Layout.small; font-weight: Layout.regular; horizontal-alignment: center; vertical-alignment: center; width: Layout.md-pill-w; height: Layout.md-pill-h; }
+        }
+        if !root.alive: Rectangle {
+            x: Layout.md-pill-x + (root.lead_off ? Layout.md-pill-dx : 0px) + (root.signal_invalid ? Layout.md-pill-dx : 0px);
+            y: Layout.md-pill-y; width: Layout.md-pill-w; height: Layout.md-pill-h;
+            border-radius: Layout.md-pill-h / 2; background: Layout.amber;
+            Text { text: "FULL UI"; color: #000000; font-size: Layout.small; font-weight: Layout.regular; horizontal-alignment: center; vertical-alignment: center; width: Layout.md-pill-w; height: Layout.md-pill-h; }
+        }
+        RText { rx: Layout.footer-rx; ty: Layout.footer-y; text: root.safety-frame; color: #6B707880; font-size: Layout.small; font-weight: Layout.regular; }
+    }
+
+    // ------------------------------------------- meter cluster
+    if !root.background-only && root.scene == 0: Rectangle {
+    // ------------------------------------------- application down
+    // The full UI died: the dial tracks and a caption while it restarts.
+    if !root.alive && root.app-ever-alive: Rectangle {
+        ArcStroke { cx: Layout.left-cx; cy: Layout.dial-cy; radius: Layout.dial-r; a0: Layout.dial-a0; a1: Layout.dial-a0 + Layout.dial-sweep; thickness: 2 * Layout.u; stroke-brush: #2A3340; }
+        ArcStroke { cx: Layout.right-cx; cy: Layout.dial-cy; radius: Layout.dial-r; a0: Layout.dial-a0; a1: Layout.dial-a0 + Layout.dial-sweep; thickness: 2 * Layout.u; stroke-brush: #2A3340; }
+        CText { cx: Layout.speed-cx; ty: Layout.caption-y; text: "FULL UI RESTARTING"; color: Layout.text2; font-size: Layout.label; font-weight: Layout.semibold; }
+        CText { cx: Layout.speed-cx; ty: Layout.caption-y + Layout.caption-sub-dy; text: "safety layer active on the platform core"; color: Layout.dim; font-size: Layout.small; font-weight: Layout.regular; }
+        for i in 3: Rectangle {
+            x: Layout.speed-cx - 22 * Layout.u + i * 18 * Layout.u;
+            y: Layout.caption-y + Layout.caption-dot-dy;
+            width: 10 * Layout.u; height: 10 * Layout.u; border-radius: 5 * Layout.u;
+            background: Math.mod(Math.floor(root.safety-frame / 8), 3) == i ? Layout.text : Theme.seg-off;
+        }
+    }
+    // Initial boot before the application is up: the whole meter frame, so the
+    // very first visible frame already reads as a full meter.
+    if !root.alive && !root.app-ever-alive: Rectangle {
+        ArcStroke { cx: Layout.left-cx; cy: Layout.dial-cy; radius: Layout.dial-r; a0: Layout.dial-a0; a1: Layout.dial-a0 + Layout.dial-sweep; thickness: 3 * Layout.u; stroke-brush: Layout.track; }
+        ArcStroke { cx: Layout.right-cx; cy: Layout.dial-cy; radius: Layout.dial-r; a0: Layout.dial-a0; a1: Layout.dial-a0 + Layout.dial-sweep; thickness: 3 * Layout.u; stroke-brush: Layout.track; }
+        TickRing { cx: Layout.left-cx; cy: Layout.dial-cy; count: 33; major-every: 4; red-from: 27; }
+        ScaleNumbers { cx: Layout.left-cx; cy: Layout.dial-cy; count: 9; step: 1; font-size: Layout.label; font-weight: Layout.semibold; }
+        TickRing { cx: Layout.right-cx; cy: Layout.dial-cy; count: 49; major-every: 4; }
+        ScaleNumbers { cx: Layout.right-cx; cy: Layout.dial-cy; count: 13; step: 20; font-size: Layout.small; font-weight: Layout.regular; }
+        CText { cx: Layout.left-cx; ty: Layout.dial-cy + Layout.dial-cap-dy; text: "ENGINE"; color: Layout.text2; font-size: Layout.small; font-weight: Layout.regular; }
+        CText { cx: Layout.left-cx; ty: Layout.dial-cy + Layout.dial-unit-dy; text: "x1000 rpm"; color: Layout.text2; font-size: Layout.small; font-weight: Layout.regular; }
+        CText { cx: Layout.right-cx; ty: Layout.dial-cy + Layout.dial-cap-dy; text: "DRIVE INFO"; color: Layout.text2; font-size: Layout.small; font-weight: Layout.regular; }
+    }
+
+    // ------------------------------------------- the safety elements
+    // telltale row: Layout.tt-slots slots of Layout.tt-slot-w, centred
+    if root.turn_left && root.blink-fast: TurnArrow { slot-x: Layout.tt-x0; right: false; colour: Layout.green; }
+    if root.lights: LowBeamLamp { slot-x: Layout.tt-x0 + Layout.tt-slot-w; colour: Layout.green; }
+    if root.engine_warn: EngineLamp { slot-x: Layout.tt-x0 + 4 * Layout.tt-slot-w; colour: Layout.amber; }
+    if root.fuel_empty ? root.blink-slow : root.fuel_low: FuelLamp { slot-x: Layout.tt-x0 + 5 * Layout.tt-slot-w; colour: root.fuel_empty ? Layout.red : Layout.amber; }
+    if root.turn_right && root.blink-fast: TurnArrow { slot-x: Layout.tt-x0 + 9 * Layout.tt-slot-w; right: true; colour: Layout.green; }
+    // gear
+    CText { cx: Layout.gear-cx; ty: Layout.gear-y; text: root.gear-text; color: Layout.gear; font-size: Layout.gear-size; font-weight: Layout.light; }
+    // READY pill: truthful even when the full UI is gone
+    Rectangle {
+        x: Layout.ready-x; y: Layout.ready-y; width: Layout.ready-w; height: Layout.ready-h;
+        border-radius: 3 * Layout.u;
+        background: root.ready ? #4ADE8030 : #FFFFFF20;
+    }
+    CText { cx: Layout.ready-x + Layout.ready-w / 2; ty: Layout.ready-text-y; text: root.ready ? "READY" : "OFF";
+            color: root.ready ? Layout.green : Layout.dim; font-size: Layout.small; font-weight: Layout.regular; }
+    // speed
+    CText { cx: Layout.speed-cx; ty: Layout.speed-top; text: root.speed-text; color: Layout.text; font-size: Layout.speed; font-weight: Layout.light; }
+    CText { cx: Layout.speed-cx; ty: Layout.speed-unit-y; text: "km/h"; color: Layout.text2; font-size: Layout.small; font-weight: Layout.regular; }
+    // fuel: the segments and the litres; with app-draws-fuel only while no
+    // application is alive. The i.MX8MP's route-3 cluster draws its own
+    // gauge (the owner's call, 2026-11-05: the gauge is not a safety element,
+    // the fuel-low/-empty telltale above stays here; on the M7 the gauge's
+    // changes merged with the speed read-out into renders long enough to miss
+    // vblanks). The AM62P's application does not, so there it stays here.
+    if !root.alive || !root.app-draws-fuel: Rectangle {
+        for i in Layout.fuel-segs: Rectangle {
+            property <bool> on: root.fuel_valid && root.fuel_ml > 0 && root.fuel_ml * 5 > root.tank_ml * i;
+            x: Layout.fuel-bar-x + i * Layout.fuel-seg-dx; y: Layout.fuel-bar-y;
+            width: Layout.fuel-seg-w; height: Layout.fuel-bar-h; border-radius: 3 * Layout.u;
+            background: self.on ? root.seg-lit : Theme.seg-off;
+        }
+        RText { rx: Layout.fuel-text-rx; ty: Layout.fuel-text-y; text: root.litres; color: root.litres-colour; font-size: Layout.label; font-weight: Layout.semibold; }
+    }
+    // frame counter: proves the layer is alive, independent of the app; with
+    // app-draws-fuel (the i.MX8MP) only while no application is alive, where
+    // it counts. Under one it stood still, and a change of it on the way back
+    // was one more rectangle Slint merged with the speed read-out (x38).
+    if !root.alive || !root.app-draws-fuel: RText { rx: Layout.footer-rx; ty: Layout.footer-y; text: root.safety-frame; color: #6B707880; font-size: Layout.small; font-weight: Layout.regular; }
+    }
+}

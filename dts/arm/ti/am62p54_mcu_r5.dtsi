@@ -1,0 +1,97 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * TI AM62P54 MCU-domain Cortex-R5F.  Same MCU/main domain layout as J722S,
+ * so Zephyr's j722s_mcu_r5.dtsi is reused and AM62P specifics are added.
+ */
+
+#include <ti/j722s_mcu_r5.dtsi>
+#include <zephyr/dt-bindings/i2c/i2c.h>
+
+/ {
+	/* MAIN pad configuration: unlock the control-module partitions so this
+	 * core can mux the display, I2C and GPIO pads it owns.
+	 */
+	main_padcfg_unlock: syscon@f0000 {
+		compatible = "ti,control-module";
+		reg = <0x000f0000 DT_SIZE_K(32)>;
+		ti,unlock-offsets = <0x1008 0x5008>;
+	};
+
+	/* TISCI over the MAIN secure proxy.  The MCU R5F VIM has no secure
+	 * proxy RX line (TI cslr_intr_mcu_r5fss0_core0.h), so the client polls.
+	 * Host MCU_0_R5_0 = 30, threads: response 18, low-priority request 19.
+	 */
+	tisci: tisci@4d000000 {
+		compatible = "mcui,tisci-poll";
+		reg = <0x4d000000 0x80000>, <0x4a600000 0x80000>, <0x4a400000 0x80000>;
+		reg-names = "target_data", "rt", "scfg";
+		ti,host-id = <30>;
+		tx-thread = <19>;
+		rx-thread = <18>;
+		status = "disabled";
+	};
+
+	/* Verdin I2C_2_DSI: bridge and touch controller of the DSI display */
+	main_i2c1: i2c@20010000 {
+		compatible = "ti,omap-i2c";
+		reg = <0x20010000 0x100>;
+		interrupts = <0 194 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>;
+		interrupt-parent = <&vim>;
+		clock-frequency = <I2C_BITRATE_STANDARD>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	/* DSS1 drives the DSI output (VP1 -> dsi0).  Register bases from the
+	 * TI Linux 6.12 device tree; MCU R5F interrupt 92 (DSS1_DISPC_INTR_REQ_0).
+	 */
+	dss1: dss@30220000 {
+		compatible = "mcui,am62p-dss";
+		reg = <0x30220000 0x1000>, <0x30222000 0x1000>, <0x30226000 0x1000>,
+		      <0x30227000 0x1000>, <0x30228000 0x1000>, <0x3022a000 0x1000>,
+		      <0x3022b000 0x1000>, <0x30221000 0x1000>;
+		reg-names = "common", "vidl1", "vid", "ovr1", "ovr2", "vp1", "vp2", "common1";
+		interrupts = <0 92 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>;
+		interrupt-parent = <&vim>;
+		tisci-device-id = <232>;
+		tisci-fck-clk-id = <8>;
+		/* Measured on Torizon 7.6.1 (tidss): the DSI output is VP2, fed by
+		 * TISCI clock 232:4 set directly to the pixel clock (51.302 MHz).
+		 */
+		tisci-vp-clk-id = <4>;
+		vp-clk-div = <1>;
+		video-port = <2>;
+		status = "disabled";
+	};
+
+	dsi0: dsi@30500000 {
+		compatible = "mcui,cdns-dsi-j721e";
+		reg = <0x30500000 0x100000>, <0x30270000 0x100>, <0x301c0000 0x1000>;
+		reg-names = "dsi", "wrap", "dphy";
+		tisci-dsi-device-id = <231>;
+		tisci-dphy-device-id = <238>;
+		pll-ref-hz = <25000000>;
+		data-lanes = <4>;
+		burst-mode;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	mcu_padcfg: syscon@4080000 {
+		compatible = "ti,control-module";
+		reg = <0x04080000 DT_SIZE_K(32)>;
+		ranges = <0x00 0x04080000 DT_SIZE_K(32)>;
+		ti,unlock-offsets = <0x1008 0x5008>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		mcu_pinctrl: pinctrl@4000 {
+			compatible = "ti,k3-pinctrl";
+			reg = <0x4000 0x88>;
+			status = "okay";
+		};
+	};
+};

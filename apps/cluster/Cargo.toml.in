@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Template for the cluster app's Cargo.toml: mcui_add_rust_app() (sdk/cmake/mcui_apps.cmake)
+# configures it into the build directory, substituting @SRC@ with this directory.
+[package]
+name = "mcui-cluster"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib"]
+path = "@SRC@/src/lib.rs"
+
+# no dependencies: the application draws nothing (src/lib.rs)
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false
+
+[profile.dev]
+panic = "abort"
+
+[workspace]

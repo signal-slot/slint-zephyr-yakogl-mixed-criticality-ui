@@ -1,0 +1,63 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * The display's touch controller, read by the M7 (MCUI_M7_TOUCH): Toradex's
+ * 10.1" DSI display carries an ILITEK ILI2132 at 0x41 on Verdin I2C_2_DSI,
+ * which is the i.MX 8M Plus I2C2, the bus the SN65DSI84 bridge is on too.
+ * Its INT is GPIO4_IO25 (Verdin DSI_1_INT#, SODIMM 17) and its reset GPIO5_IO00
+ * (Verdin I2S_2_BCLK, SODIMM 42). Source: Toradex
+ * verdin-imx8mp_panel-cap-touch-10inch-dsi_overlay.dts (device-tree-overlays,
+ * toradex_6.6-2.2.x-imx), which gives `interrupts = <25 IRQ_TYPE_EDGE_RISING>`
+ * and `reset-gpios = <&gpio5 0 GPIO_ACTIVE_LOW>`.
+ *
+ * Zephyr's ilitek,ili2132a driver asks for GPIO_INT_EDGE_FALLING on its
+ * irq-gpios, the physical falling edge whatever the polarity declared here;
+ * src/touch_m7.c sets the rising edge again after the driver's init.
+ *
+ * The A53 image drives I2C2 while it brings the bridge up and never after
+ * (the bridge driver has no other caller). So both nodes are deferred: the M7
+ * initialises them itself (src/touch_m7.c) after its backlight is on, which is
+ * after the A53's "panel on" on every boot (2026-10-29 / 11-03 timelines:
+ * 558 ms against 568 ms). Pad settings as the A53 image's i2c2_display.
+ */
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/i2c/i2c.h>
+
+&pinctrl {
+	i2c2_touch: i2c2_touch {
+		group0 {
+			pinmux = <&iomuxc_i2c2_scl_i2c_scl_i2c2_scl>,
+				 <&iomuxc_i2c2_sda_i2c_sda_i2c2_sda>;
+			drive-strength = "x6";
+			slew-rate = "slow";
+			bias-pull-up;
+			drive-open-drain;
+			input-schmitt-enable;
+			input-enable;
+		};
+	};
+};
+
+&gpio4 {
+	status = "okay";
+};
+
+&gpio5 {
+	status = "okay";
+};
+
+&i2c2 {
+	status = "okay";
+	clock-frequency = <I2C_BITRATE_STANDARD>;
+	pinctrl-0 = <&i2c2_touch>;
+	pinctrl-names = "default";
+	zephyr,deferred-init;
+
+	touch: touch@41 {
+		compatible = "ilitek,ili2132a";
+		reg = <0x41>;
+		irq-gpios = <&gpio4 25 GPIO_ACTIVE_LOW>;
+		rst-gpios = <&gpio5 0 GPIO_ACTIVE_LOW>;
+		zephyr,deferred-init;
+	};
+};

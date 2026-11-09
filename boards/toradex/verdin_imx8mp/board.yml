@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Zephyr ships the Verdin iMX8M Plus for its Cortex-M7 only. Its Cortex-A53
+# target verdin_imx8mp/mimx8ml8/a53 (devicetree, defconfig, twister yaml) is
+# yakogl's extension (https://github.com/signal-slot/yakogl,
+# driver/boards/toradex/verdin_imx8mp, yakogl's driver/ Zephyr module); a
+# second copy here would be merged with it in an order that depends on the
+# module list. This extension adds only what this repository's A53 image
+# needs besides: board_a53.c (board.cmake), the GICv3 EOI-mode reset after a
+# kexec from Linux, which yakogl compiles only into images that link its
+# yakogl_gc_board library (CONFIG_YAKOGL_GC_BOARD).
+board:
+  extend: verdin_imx8mp

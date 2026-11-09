@@ -1,0 +1,20 @@
+### trace0
+*** Booting Zephyr OS build v4.4.1-1-g938852617266 ***
+M7 firmware on verdin_imx8mp/mimx8ml8/m7/ddr: status 0x81000000, log 0x81001000, fb 0x81008000/0x81408000, scanout 0x81808000/0x81c08000
+m7_mpu: region 7 base 0x80000000 size 65536 KiB C=1 B=1 enabled=1
+m7_mpu: region 8 base 0x81000000 size 32 KiB C=0 B=0 enabled=1
+m7_mpu: MPU on, D-cache on, I-cache on
+I: Slint safety layer 1280x800 up in 2695 us, heap 3072 KiB
+I: safety layer 1280x800, the whole framebuffer at 0x81008000
+W: frame ring: no ring -- the safety layer owns the screen
+I: panel: adopting a live LCDIF, 1280x800 pitch 5120, scanning 0x81808000
+### ring at 0x81001000
+*** Booting Zephyr OS build v4.4.1-1-g938852617266 ***
+M7 firmware on verdin_imx8mp/mimx8ml8/m7/ddr: status 0x81000000, log 0x81001000, fb 0x81008000/0x81408000, scanout 0x81808000/0x81c08000
+m7_mpu: region 7 base 0x80000000 size 65536 KiB C=1 B=1 enabled=1
+m7_mpu: region 8 base 0x81000000 size 32 KiB C=0 B=0 enabled=1
+m7_mpu: MPU on, D-cache on, I-cache on
+I: Slint safety layer 1280x800 up in 2695 us, heap 3072 KiB
+I: safety layer 1280x800, the whole framebuffer at 0x81008000
+W: frame ring: no ring -- the safety layer owns the screen
+I: panel: adopting a live LCDIF, 1280x800 pitch 5120, scanning 0x81808000

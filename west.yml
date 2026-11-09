@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# West manifest for the mixed-criticality application platform.  Use this repository
+# as the manifest repository of a fresh workspace:
+#
+#   west init -m <url of this repo> --mr main mcui-ws
+#   cd mcui-ws && west update
+#
+# The Zephyr revision is pinned to the commit the PoC was developed and
+# tested against.
+manifest:
+  self:
+    path: slint-zephyr-yakogl-mixed-criticality-ui
+  remotes:
+    - name: zephyrproject
+      url-base: https://github.com/zephyrproject-rtos
+    - name: slint
+      url-base: https://github.com/slint-ui
+  projects:
+    - name: zephyr
+      remote: zephyrproject
+      revision: af17c0c8aa2a82a0b714a423915ad3610063ee68
+      import:
+        name-allowlist:
+          - cmsis
+          - cmsis_6
+          - fatfs
+          - hal_ti
+          - hal_nxp    # i.MX8MP (Verdin iMX8M Plus) boards
+          - open-amp
+          - libmetal
+          - picolibc
+          - zcbor
+    # Slint (Phase 3: GPU backend / software renderer integration)
+    # pinned to the commit the board builds were made and run with
+    - name: slint
+      remote: slint
+      revision: 17a5f3ff8da2f30798700499c56a6ae8c29fc3bd
+      path: modules/lib/slint
+      clone-depth: 1

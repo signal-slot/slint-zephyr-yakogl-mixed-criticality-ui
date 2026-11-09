@@ -1,0 +1,71 @@
+From 5d69b76cd5b066b8e03304c989bff9c0935d63e7 Mon Sep 17 00:00:00 2001
+From: Tasuku Suzuki <tasuku.suzuki@signal-slot.co.jp>
+Date: Fri, 18 Sep 2026 06:01:43 +0900
+Subject: [PATCH] alloc: honour alignments stricter than malloc's
+
+The global allocator rejected any layout with an alignment above 8 by
+calling handle_alloc_error, which aborts. On a 64-bit target that is not
+a corner case: u128 is 16-byte aligned, so any Vec or Box of a type
+holding one fails. The module's own samples/bench dies on its first
+allocation on aarch64:
+
+  alloc: size 960 align 16 rejected
+  panic: memory allocation of 960 bytes failed
+
+Send those to aligned_alloc instead, with the size rounded up to a
+multiple of the alignment as C11 requires; the same free() releases what
+it returns, so dealloc is unchanged. malloc still serves everything up
+to 8, which is every allocation on a 32-bit target.
+
+Tested on qemu_cortex_a53/qemu_cortex_a53/smp with four CPUs:
+samples/bench now reaches "Done with all tests" (with a heap large
+enough for it), where before it aborted immediately.
+---
+ zephyr/src/alloc_impl.rs | 16 +++++++++-------
+ 1 file changed, 9 insertions(+), 7 deletions(-)
+
+diff --git a/zephyr/src/alloc_impl.rs b/zephyr/src/alloc_impl.rs
+index 359dde6..c67ba53 100644
+--- a/zephyr/src/alloc_impl.rs
++++ b/zephyr/src/alloc_impl.rs
+@@ -51,7 +51,6 @@ extern crate alloc;
+ 
+ use core::alloc::{GlobalAlloc, Layout};
+ 
+-use alloc::alloc::handle_alloc_error;
+ 
+ /// Define size_t, as it isn't defined within the FFI.
+ #[allow(non_camel_case_types)]
+@@ -59,6 +58,7 @@ type c_size_t = usize;
+ 
+ extern "C" {
+     fn malloc(size: c_size_t) -> *mut u8;
++    fn aligned_alloc(alignment: c_size_t, size: c_size_t) -> *mut u8;
+     fn free(ptr: *mut u8);
+ }
+ 
+@@ -73,13 +73,15 @@ unsafe impl GlobalAlloc for ZephyrAllocator {
+         let size = layout.size();
+         let align = layout.align();
+ 
+-        // The C allocation library assumes an alignment of 8.  For now, just panic if this cannot
+-        // be satistifed.
+-        if align > 8 {
+-            handle_alloc_error(layout);
++        // malloc promises an alignment of 8.  Anything stricter goes to
++        // aligned_alloc, which C11 requires the size to be a multiple of, and
++        // which the same free() releases.  A 64-bit target needs this: a
++        // Layout holding a u128 asks for 16, and samples/bench does.
++        if align <= 8 {
++            malloc(size)
++        } else {
++            aligned_alloc(align, size.next_multiple_of(align))
+         }
+-
+-        malloc(size)
+     }
+ 
+     unsafe fn dealloc(&self, ptr: *mut u8, _layout: Layout) {
+-- 
+2.55.0
+

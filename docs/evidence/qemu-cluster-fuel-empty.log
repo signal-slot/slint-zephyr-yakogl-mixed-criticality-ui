@@ -1,0 +1,120 @@
+*** Booting Zephyr OS build v4.4.0-9848-gaf17c0c8aa2a ***
+[00:00:00.160,000] <inf> supervisor: A53 Supervisor, ABI 1.0, qemu_cortex_a53/qemu_cortex_a53
+[00:00:00.190,000] <inf> app_rt: app runtime: 2 slots, heap 262144 B, surface 1228800 B, 4 threads/app
+[00:00:00.270,000] <inf> plat_sim: platform link: in-image simulation of the R5F platform firmware
+[00:00:00.300,000] <inf> sd_store: fresh card: provisioning embedded packages [cluster]
+[00:00:00.350,000] <inf> sd_store: staged 'cluster' (14724 B) -> /SD:/apps/cluster/a/app.pkg (0)
+[00:00:00.360,000] <inf> sd_store: provisioned 1 app(s)
+[00:00:00.380,000] <inf> sd_store: booting app 'cluster' from SD
+[00:00:00.580,000] <inf> app_rt: slot 0: loaded cluster v1.0.0 from /SD:/apps/cluster/a/app.pkg (key 'dev_ed25519', caps 0x75, text 7916 B)
+[00:00:00.590,000] <inf> app_rt: slot 0 [cluster]: EMPTY -> LOADED
+[00:00:00.700,000] <inf> app_rt: slot 0 [cluster]: LOADED -> RUNNING
+[00:00:00.720,000] <inf> supervisor: started 1 app(s) from SD
+[app:cluster] cluster v1.0.0 start (restart 0)
+uart:~$ mcui plat accel 80
+ok
+uart:~$ [00:00:05.730,000] <inf> app_rt: slot 0 [cluster]: stable
+mcui plat accel -100
+ok
+uart:~$ mcui plat fuel 0
+fuel set to 0 mL
+uart:~$ [app:cluster] division by zero
+[00:00:13.940,000] <err> os: >>> ZEPHYR FATAL ERROR 0: CPU exception on CPU 0
+[00:00:13.940,000] <err> os: Current thread: 0x405da2f0 (cluster)
+[00:00:13.940,000] <wrn> fault: app fault: slot 0 [cluster] thread 0x405da2f0 reason 0 (user mode) -> terminating app only
+[00:00:13.940,000] <wrn> app_rt: slot 0 [cluster]: FAULT 1 recorded (reason 0)
+[00:00:13.940,000] <inf> app_rt: slot 0 [cluster]: FAULTED -> RECLAIMING
+[00:00:13.940,000] <inf> gpu: slot 0: destroying 1 gpu context(s), abandoning queued work
+[00:00:13.950,000] <inf> app_rt: slot 0 [cluster]: resources reclaimed (faults 1, restarts 0)
+[00:00:13.950,000] <inf> app_rt: slot 0 [cluster]: RECLAIMING -> WAIT_RESTART
+[00:00:13.950,000] <inf> app_rt: slot 0 [cluster]: restart in 500 ms (input gen 4)
+[00:00:14.480,000] <inf> app_rt: slot 0: loaded cluster v1.0.0 from /SD:/apps/cluster/a/app.pkg (key 'dev_ed25519', caps 0x75, text 7916 B)
+[00:00:14.480,000] <inf> app_rt: slot 0 [cluster]: STOPPED -> LOADED
+[00:00:14.480,000] <inf> app_rt: slot 0 [cluster]: LOADED -> RUNNING
+[app:cluster] cluster v1.0.0 start (restart 1)
+[app:cluster] division by zero
+[00:00:14.500,000] <err> os: >>> ZEPHYR FATAL ERROR 0: CPU exception on CPU 0
+[00:00:14.500,000] <err> os: Current thread: 0x405da2f0 (cluster)
+[00:00:14.500,000] <wrn> fault: app fault: slot 0 [cluster] thread 0x405da2f0 reason 0 (user mode) -> terminating app only
+[00:00:14.500,000] <wrn> app_rt: slot 0 [cluster]: FAULT 2 recorded (reason 0)
+[00:00:14.500,000] <inf> app_rt: slot 0 [cluster]: FAULTED -> RECLAIMING
+[00:00:14.500,000] <inf> gpu: slot 0: destroying 1 gpu context(s), abandoning queued work
+[00:00:14.510,000] <inf> app_rt: slot 0 [cluster]: resources reclaimed (faults 2, restarts 1)
+[00:00:14.510,000] <inf> app_rt: slot 0 [cluster]: RECLAIMING -> WAIT_RESTART
+[00:00:14.510,000] <inf> app_rt: slot 0 [cluster]: restart in 1000 ms (input gen 4)
+[00:00:15.530,000] <inf> app_rt: slot 0: loaded cluster v1.0.0 from /SD:/apps/cluster/a/app.pkg (key 'dev_ed25519', caps 0x75, text 7916 B)
+[00:00:15.530,000] <inf> app_rt: slot 0 [cluster]: STOPPED -> LOADED
+[00:00:15.530,000] <inf> app_rt: slot 0 [cluster]: LOADED -> RUNNING
+[app:cluster] cluster v1.0.0 start (restart 2)
+[app:cluster] division by zero
+[00:00:15.630,000] <err> os: >>> ZEPHYR FATAL ERROR 0: CPU exception on CPU 0
+[00:00:15.630,000] <err> os: Current thread: 0x405da2f0 (cluster)
+[00:00:15.630,000] <wrn> fault: app fault: slot 0 [cluster] thread 0x405da2f0 reason 0 (user mode) -> terminating app only
+[00:00:15.630,000] <wrn> app_rt: slot 0 [cluster]: FAULT 3 recorded (reason 0)
+[00:00:15.630,000] <inf> app_rt: slot 0 [cluster]: FAULTED -> RECLAIMING
+[00:00:15.630,000] <inf> gpu: slot 0: destroying 1 gpu context(s), abandoning queued work
+[00:00:15.640,000] <inf> app_rt: slot 0 [cluster]: resources reclaimed (faults 3, restarts 2)
+[00:00:15.640,000] <inf> app_rt: slot 0 [cluster]: RECLAIMING -> WAIT_RESTART
+[00:00:15.640,000] <inf> app_rt: slot 0 [cluster]: restart in 2000 ms (input gen 4)
+[00:00:17.650,000] <inf> app_rt: slot 0: loaded cluster v1.0.0 from /SD:/apps/cluster/a/app.pkg (key 'dev_ed25519', caps 0x75, text 7916 B)
+[00:00:17.650,000] <inf> app_rt: slot 0 [cluster]: STOPPED -> LOADED
+[00:00:17.650,000] <inf> app_rt: slot 0 [cluster]: LOADED -> RUNNING
+[app:cluster] cluster v1.0.0 start (restart 3)
+[app:cluster] division by zero
+[00:00:17.700,000] <err> os: >>> ZEPHYR FATAL ERROR 0: CPU exception on CPU 0
+[00:00:17.700,000] <err> os: Current thread: 0x405da2f0 (cluster)
+[00:00:17.700,000] <wrn> fault: app fault: slot 0 [cluster] thread 0x405da2f0 reason 0 (user mode) -> terminating app only
+[00:00:17.700,000] <wrn> app_rt: slot 0 [cluster]: FAULT 4 recorded (reason 0)
+[00:00:17.700,000] <inf> app_rt: slot 0 [cluster]: FAULTED -> RECLAIMING
+[00:00:17.700,000] <inf> gpu: slot 0: destroying 1 gpu context(s), abandoning queued work
+[00:00:17.700,000] <inf> app_rt: slot 0 [cluster]: resources reclaimed (faults 4, restarts 3)
+[00:00:17.700,000] <inf> app_rt: slot 0 [cluster]: RECLAIMING -> WAIT_RESTART
+[00:00:17.700,000] <inf> app_rt: slot 0 [cluster]: restart in 4000 ms (input gen 4)
+[00:00:21.720,000] <inf> app_rt: slot 0: loaded cluster v1.0.0 from /SD:/apps/cluster/a/app.pkg (key 'dev_ed25519', caps 0x75, text 7916 B)
+[00:00:21.720,000] <inf> app_rt: slot 0 [cluster]: STOPPED -> LOADED
+[00:00:21.720,000] <inf> app_rt: slot 0 [cluster]: LOADED -> RUNNING
+[app:cluster] cluster v1.0.0 start (restart 4)
+[app:cluster] division by zero
+[00:00:21.780,000] <err> os: >>> ZEPHYR FATAL ERROR 0: CPU exception on CPU 0
+[00:00:21.780,000] <err> os: Current thread: 0x405da2f0 (cluster)
+[00:00:21.780,000] <wrn> fault: app fault: slot 0 [cluster] thread 0x405da2f0 reason 0 (user mode) -> terminating app only
+[00:00:21.780,000] <wrn> app_rt: slot 0 [cluster]: FAULT 5 recorded (reason 0)
+[00:00:21.780,000] <inf> app_rt: slot 0 [cluster]: FAULTED -> RECLAIMING
+[00:00:21.780,000] <inf> gpu: slot 0: destroying 1 gpu context(s), abandoning queued work
+[00:00:21.790,000] <inf> app_rt: slot 0 [cluster]: resources reclaimed (faults 5, restarts 4)
+[00:00:21.790,000] <inf> app_rt: slot 0 [cluster]: RECLAIMING -> CRASH_LOOP
+[00:00:21.790,000] <inf> app_rt: slot 0 [cluster]: restart in 8000 ms (input gen 4)
+mcui app list
+slot 0: cluster      CRASH_LOOP   v1.0.0 faults=5 restarts=4 exits=0 frames=0 caps=0x00 src=/SD:/apps/cluster/a/app.pkg
+slot 1: -            EMPTY        v0.0.0 faults=0 restarts=0 exits=0 frames=0 caps=0x00 src=
+uart:~$ mcui plat nozzle in
+ok
+uart:~$ [00:00:23.920,000] <inf> app_rt: slot 0 [cluster]: input state changed (gen 6) -> retry now
+[00:00:23.950,000] <inf> app_rt: slot 0: loaded cluster v1.0.0 from /SD:/apps/cluster/a/app.pkg (key 'dev_ed25519', caps 0x75, text 7916 B)
+[00:00:23.950,000] <inf> app_rt: slot 0 [cluster]: STOPPED -> LOADED
+[00:00:23.950,000] <inf> app_rt: slot 0 [cluster]: LOADED -> RUNNING
+[app:cluster] cluster v1.0.0 start (restart 5)
+[00:00:28.960,000] <inf> app_rt: slot 0 [cluster]: stable
+mcui app list
+slot 0: cluster      RUNNING      v1.0.0 faults=5 restarts=5 exits=0 frames=39 caps=0x75 src=/SD:/apps/cluster/a/app.pkg
+slot 1: -            EMPTY        v0.0.0 faults=0 restarts=0 exits=0 frames=0 caps=0x00 src=
+uart:~$ mcui plat show
+ignition=1 accel=-100 nozzle=1 blink=00 | sim=1 leads=0x7 hr=72 spo2=97
+snapshot gen=493 input_gen=6 warnings=0x0 a53_alive=1 bg_opaque=0 safety_frame=298
+  sensor  0 =        0 valid
+  sensor  1 =        1 valid
+  sensor  2 =     2755 valid
+  sensor  3 =     4000 valid
+  sensor  4 =      168 valid
+  sensor  5 =        0 valid
+  sensor  6 =        0 valid
+  sensor  7 =      800 valid
+  sensor  8 =       72 valid
+  sensor  9 =       97 valid
+  sensor 10 =       15 valid
+  sensor 11 =        7 valid
+uart:~$ mcui stats
+loads ok=6 failed=0 reclaims=5 stacks_in_use=1
+display composited=255 app_frames=166 safety_opaque=0
+system heap free=1033824 allocated=14736 max_allocated=29472
+supervisor state=1 heartbeat=277 uptime=31210 ms

@@ -1,0 +1,4 @@
+opaque          8314 px, 0 wrong
+transparent  1007341 px, 0 wrong (frame_pub phase 5)
+blended         4249 px, 0 whose implied application pixel is out of range
+PASS

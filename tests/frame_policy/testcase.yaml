@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+tests:
+  mcui.frame_policy:
+    tags: compose m7 frame_ring
+    platform_allow:
+      - native_sim

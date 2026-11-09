@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# The A53 cluster of the Verdin iMX8M Plus: the SoC select is in yakogl's
+# extension (board.yml), this one adds the early-init hook.
+
+config BOARD_VERDIN_IMX8MP
+	# board_a53.c: undo the GIC EOI mode a kexec from Linux leaves behind.
+	select BOARD_EARLY_INIT_HOOK if BOARD_VERDIN_IMX8MP_MIMX8ML8_A53

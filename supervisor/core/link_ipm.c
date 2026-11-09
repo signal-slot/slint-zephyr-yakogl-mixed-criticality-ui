@@ -1,0 +1,202 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Platform link, hardware backend: mailbox doorbell + shared-memory rings
+ * to the MCU R5F Platform Firmware.  Compile-tested; the mailbox cluster,
+ * interrupt and shared-memory carve-out are still to be confirmed on
+ * hardware.
+ */
+
+#include "supervisor.h"
+#include <mcui/shm_link.h>
+#include <zephyr/drivers/ipm.h>
+#include <zephyr/logging/log.h>
+#include <string.h>
+
+LOG_MODULE_REGISTER(plat_link, CONFIG_MCUI_LOG_LEVEL);
+
+#define SHM_BASE DT_REG_ADDR(DT_CHOSEN(zephyr_ipc_shm))
+#define SHM_SIZE DT_REG_SIZE(DT_CHOSEN(zephyr_ipc_shm))
+
+static const struct device *ipm = DEVICE_DT_GET(DT_CHOSEN(zephyr_ipc));
+static struct shm_ring *tx_ring; /* a53 -> r5f */
+static struct shm_ring *rx_ring; /* r5f -> a53 */
+static struct cluster_snapshot latest;
+static struct k_spinlock snap_lock;
+#define ECG_RING 16
+static struct cluster_ecg_block ecg_ring[ECG_RING];
+static uint32_t ecg_seq_head;
+static struct k_work rx_work;
+/* the ring is single-producer: heartbeat (main), frames (compositor) and app
+ * status (runtime) must not push concurrently
+ */
+static struct k_spinlock tx_lock;
+static uint32_t push_failures, kick_failures;
+
+static bool link_push(uint16_t type, const void *payload, size_t len)
+{
+	k_spinlock_key_t key = k_spin_lock(&tx_lock);
+	bool ok = shm_ring_push(tx_ring, type, payload, len);
+
+	k_spin_unlock(&tx_lock, key);
+	if (!ok) {
+		push_failures++;
+	}
+	return ok;
+}
+static uint32_t last_input_gen;
+
+static void rx_work_fn(struct k_work *w)
+{
+	static struct shm_msg m;
+
+	ARG_UNUSED(w);
+	while (shm_ring_pop(rx_ring, &m)) {
+		switch (m.hdr.type) {
+		case CLUSTER_IPC_SNAPSHOT: {
+			if (m.hdr.len != sizeof(struct cluster_snapshot)) {
+				break;
+			}
+			k_spinlock_key_t key = k_spin_lock(&snap_lock);
+
+			memcpy(&latest, m.payload, sizeof(latest));
+			k_spin_unlock(&snap_lock, key);
+			app_post_event_all(CLUSTER_EV_SENSOR);
+			if (latest.input_gen != last_input_gen) {
+				last_input_gen = latest.input_gen;
+				app_runtime_input_changed(last_input_gen);
+			}
+			break;
+		}
+		case CLUSTER_IPC_ECG_BLOCK: {
+			if (m.hdr.len != sizeof(struct cluster_ecg_block)) {
+				break;
+			}
+			k_spinlock_key_t key = k_spin_lock(&snap_lock);
+
+			memcpy(&ecg_ring[ecg_seq_head % ECG_RING], m.payload, sizeof(ecg_ring[0]));
+			ecg_seq_head++;
+			k_spin_unlock(&snap_lock, key);
+			app_post_event_all(CLUSTER_EV_ECG);
+			break;
+		}
+		case CLUSTER_IPC_VSYNC:
+			if (m.hdr.len == sizeof(struct cluster_vsync)) {
+				display_vsync_notify(((const struct cluster_vsync *)m.payload)->app_seq_shown);
+			}
+			break;
+		case CLUSTER_IPC_TOUCH: {
+			if (m.hdr.len != sizeof(struct cluster_touch)) {
+				break;
+			}
+			const struct cluster_touch *t = (const struct cluster_touch *)m.payload;
+
+			display_push_touch((int)t->type, t->x, t->y);
+			break;
+		}
+		default:
+			LOG_WRN("unknown message type %u", m.hdr.type);
+		}
+	}
+}
+
+static void ipm_cb(const struct device *dev, void *user_data, uint32_t id, volatile void *data)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(user_data);
+	ARG_UNUSED(id);
+	ARG_UNUSED(data);
+	k_work_submit(&rx_work);
+}
+
+static void kick(void)
+{
+	if (ipm_send(ipm, 0, 0, NULL, 0) != 0) {
+		kick_failures++;
+	}
+}
+
+void platform_link_send_heartbeat(uint32_t counter, uint32_t sup_state)
+{
+	struct cluster_heartbeat hb = {
+		.counter = counter, .supervisor_state = sup_state, .uptime_ms = k_uptime_get(),
+	};
+
+	if (link_push(CLUSTER_IPC_HEARTBEAT, &hb, sizeof(hb))) {
+		kick();
+	}
+}
+
+void platform_link_send_app_status(const struct cluster_app_status *st)
+{
+	if (link_push(CLUSTER_IPC_APP_STATUS, st, sizeof(*st))) {
+		kick();
+	}
+}
+
+void platform_link_send_frame(const struct cluster_frame *f)
+{
+	if (link_push(CLUSTER_IPC_FRAME, f, sizeof(*f))) {
+		kick();
+	}
+}
+
+/* Operator override of the R5F's physical inputs (the shell's `plat` command
+ * on the real board): the R5F applies it on its next model tick. */
+void platform_link_send_inputs(const struct plat_inputs *in)
+{
+	if (link_push(CLUSTER_IPC_INPUTS, in, sizeof(*in))) {
+		kick();
+	}
+}
+
+void platform_link_get_snapshot(struct cluster_snapshot *out)
+{
+	k_spinlock_key_t key = k_spin_lock(&snap_lock);
+
+	*out = latest;
+	k_spin_unlock(&snap_lock, key);
+}
+
+int platform_link_ecg_read(uint32_t *cursor, struct cluster_ecg_block *out)
+{
+	k_spinlock_key_t key = k_spin_lock(&snap_lock);
+
+	if (*cursor >= ecg_seq_head) {
+		k_spin_unlock(&snap_lock, key);
+		return 0;
+	}
+	if (ecg_seq_head - *cursor > ECG_RING) {
+		*cursor = ecg_seq_head - ECG_RING;
+	}
+	*out = ecg_ring[*cursor % ECG_RING];
+	(*cursor)++;
+	k_spin_unlock(&snap_lock, key);
+	return 1;
+}
+
+int platform_link_init(void)
+{
+	uint8_t *base;
+
+	device_map((mm_reg_t *)&base, SHM_BASE, SHM_SIZE, K_MEM_CACHE_NONE);
+	tx_ring = (struct shm_ring *)(base + SHM_A53_TO_R5F_OFFSET);
+	rx_ring = (struct shm_ring *)(base + SHM_R5F_TO_A53_OFFSET);
+	shm_ring_init(tx_ring);
+	k_work_init(&rx_work, rx_work_fn);
+	if (!device_is_ready(ipm)) {
+		LOG_ERR("IPM device not ready");
+		return -ENODEV;
+	}
+	ipm_register_callback(ipm, ipm_cb, NULL);
+	ipm_set_enabled(ipm, 1);
+	LOG_INF("platform link: mailbox + shared memory at 0x%lx (%s)", (unsigned long)SHM_BASE,
+		shm_ring_ready(rx_ring) ? "R5F ring ready" : "waiting for R5F");
+	return 0;
+}
+
+void platform_link_get_tx_stats(uint32_t *pushes_failed, uint32_t *kicks_failed)
+{
+	*pushes_failed = push_failures;
+	*kicks_failed = kick_failures;
+}

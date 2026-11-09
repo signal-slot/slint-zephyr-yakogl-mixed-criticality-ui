@@ -1,0 +1,25 @@
+diff --git a/arch/arm64/core/mmu.c b/arch/arm64/core/mmu.c
+index 50f482cbcf4..6e3a217498e 100644
+--- a/arch/arm64/core/mmu.c
++++ b/arch/arm64/core/mmu.c
+@@ -770,9 +770,20 @@ static uint64_t get_region_desc(uint32_t attrs)
+ 	}
+ 
+ 	/* non-Global bit */
++#ifdef CONFIG_USERSPACE
++	/* Every translation is ASID-tagged: a memory domain maps user
++	 * partitions non-global (its ASID) over the same virtual addresses
++	 * the kernel maps for itself, and a global kernel entry left in a TLB
++	 * matches every ASID -- a user fetch or access that hits one takes a
++	 * permission fault although the domain's tables are right. Tagging the
++	 * kernel's own entries too removes the alias for good.
++	 */
++	desc |= PTE_BLOCK_DESC_NG;
++#else
+ 	if (attrs & MT_NG) {
+ 		desc |= PTE_BLOCK_DESC_NG;
+ 	}
++#endif
+ 
+ 	return desc;
+ }

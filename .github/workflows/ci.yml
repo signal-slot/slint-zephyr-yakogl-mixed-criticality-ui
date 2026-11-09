@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: slint-zephyr-yakogl-mixed-criticality-ui
+      # The Verdin boards and the AM62P54 SoC (A53) are yakogl's (driver/
+      # module); this repository extends them with the MCU R5F.
+      - uses: actions/checkout@v4
+        with:
+          repository: signal-slot/yakogl
+          path: yakogl
+      - uses: ./slint-zephyr-yakogl-mixed-criticality-ui/.github/actions/zephyr-workspace
+        with:
+          repo-path: slint-zephyr-yakogl-mixed-criticality-ui
+      - name: platform core and package tests (native_sim)
+        run: west twister -T slint-zephyr-yakogl-mixed-criticality-ui/tests -p native_sim -v --inline-logs
+      - name: supervisor isolation and update tests (qemu_cortex_a53)
+        run: west twister -T slint-zephyr-yakogl-mixed-criticality-ui/tests -p qemu_cortex_a53 -v --inline-logs
+      - name: supervisor image (qemu_cortex_a53)
+        run: west build -p always -b qemu_cortex_a53 -d build/sup slint-zephyr-yakogl-mixed-criticality-ui/supervisor
+      - name: platform firmware (qemu_cortex_r5, verdin_am62p mcu_r5f0_0)
+        run: |
+          west build -p always -b qemu_cortex_r5 -d build/fw_r5 slint-zephyr-yakogl-mixed-criticality-ui/platform/fw
+          west build -p always -b verdin_am62p/am62p54/mcu_r5f0_0 -d build/fw_verdin slint-zephyr-yakogl-mixed-criticality-ui/platform/fw -- \
+            -DZEPHYR_EXTRA_MODULES="$GITHUB_WORKSPACE/yakogl/driver;$GITHUB_WORKSPACE/yakogl"
+      # compile only, and without the GPU: the PowerVR firmware blob yakogl's
+      # driver embeds is not in any repository (docs/build.md)
+      - name: supervisor image (verdin_am62p a53, compile only)
+        run: |
+          west build -p always -b verdin_am62p/am62p54/a53 -d build/sup_verdin slint-zephyr-yakogl-mixed-criticality-ui/supervisor -- \
+            -DZEPHYR_EXTRA_MODULES="$GITHUB_WORKSPACE/yakogl/driver;$GITHUB_WORKSPACE/yakogl" \
+            -DCONFIG_YAKOGL=n -DCONFIG_YAKOGL_DRV_GPU_PVR=n
+      - name: SBOMs
+        run: |
+          python3 slint-zephyr-yakogl-mixed-criticality-ui/scripts/sbom.py platform --build build/sup --out build/sbom-platform.spdx.json
+          for a in hello cluster; do
+            python3 slint-zephyr-yakogl-mixed-criticality-ui/scripts/sbom.py app --app slint-zephyr-yakogl-mixed-criticality-ui/apps/$a --pkg build/sup/apps/$a.pkg --out build/sbom-$a.spdx.json
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: images-and-sboms
+          path: |
+            build/sup/zephyr/zephyr.elf
+            build/sup/apps/*.pkg
+            build/fw_r5/zephyr/zephyr.elf
+            build/fw_verdin/zephyr/zephyr.elf
+            build/sup_verdin/zephyr/zephyr.elf
+            build/*.spdx.json
+
+  slint-app:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: slint-zephyr-yakogl-mixed-criticality-ui
+      - uses: ./slint-zephyr-yakogl-mixed-criticality-ui/.github/actions/zephyr-workspace
+        with:
+          repo-path: slint-zephyr-yakogl-mixed-criticality-ui
+      - name: supervisor with the Slint app (qemu_cortex_a53, gui.conf)
+        run: |
+          west build -p always -b qemu_cortex_a53 -d build/sup_slint slint-zephyr-yakogl-mixed-criticality-ui/supervisor -- \
+            -DEXTRA_CONF_FILE=gui.conf -DMCUI_RUST_APPS=slint_demo -DCONFIG_MCUI_PROVISION_APPS=\"slint_demo\"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slint-app
+          path: |
+            build/sup_slint/zephyr/zephyr.elf
+            build/sup_slint/apps/slint_demo.pkg

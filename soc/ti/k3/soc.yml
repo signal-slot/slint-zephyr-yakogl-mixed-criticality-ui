@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# The AM62P54 SoC (TI K3 series am62px, its Kconfig and its Cortex-A53
+# cluster) is yakogl's (driver/soc/ti/k3, yakogl's driver/ Zephyr module).
+# This extension adds the MCU Cortex-R5F cluster; its sources are compiled
+# from ../CMakeLists.txt, because Zephyr adds only the first directory of an
+# extended SoC.
+socs:
+  - extend: am62p54
+    cpuclusters:
+      - name: mcu_r5f0_0

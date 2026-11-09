@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: Apache-2.0
+
+menu "Platform Firmware (MCU R5F)"
+
+choice MCUI_FW_LINK
+	prompt "Link to the A53 Supervisor"
+	default MCUI_FW_LINK_IPM if IPM
+	default MCUI_FW_LINK_NONE
+
+config MCUI_FW_LINK_IPM
+	bool "Mailbox doorbell + shared-memory rings"
+	depends on IPM
+
+config MCUI_FW_LINK_NONE
+	bool "No link (stand-alone / QEMU)"
+
+endchoice
+
+config MCUI_FW_SHELL
+	bool "Shell commands to drive demo inputs"
+	default y
+	depends on SHELL
+
+config MCUI_FW_DISPLAY_DSS
+	bool "Drive the panel through the AM62P DSS (safety layer + A53 frame plane)"
+	default y
+	depends on MCUI_DSS_AM62P
+	select INPUT
+
+config MCUI_FW_SLINT
+	bool
+	default y
+	depends on MCUI_FW_DISPLAY_DSS
+	help
+	  The safety layer is drawn from platform/fw/ui/safety.slint with
+	  Slint's software renderer.  This is the only renderer for the DSS
+	  panel (the hand-written C one was removed on 2026-09-21), so the
+	  symbol has no prompt: it follows MCUI_FW_DISPLAY_DSS.  The build
+	  needs nightly cargo (-Z build-std for armv7r-none-eabihf) and the
+	  Slint checkout at MCUI_SLINT_DIR.
+
+config MCUI_FW_SLINT_HEAP_KB
+	int "UI heap for the Slint safety layer (KiB)"
+	default 3072
+	depends on MCUI_FW_SLINT
+	help
+	  Static arena in DDR for the item tree, the text layout and the
+	  renderer's dirty-region state (platform/fw/src/display_slint.c).
+
+config MCUI_FW_RPROC_MBOX
+	bool "Answer Linux remoteproc mailbox requests (shutdown ack, echo)"
+	default y
+	depends on MBOX && !MCUI_FW_LINK_IPM
+	help
+	  Needed when the firmware is loaded by the Linux k3_r5 remoteproc
+	  driver: without RP_MBOX_SHUTDOWN_ACK the core cannot be stopped.
+
+config MCUI_FW_BRINGUP_DIAG
+	bool "Log timer/VIM/TISCI diagnostics at boot (hardware bring-up)"
+	default n
+
+config MCUI_FW_DEMO_AUTOREFUEL
+	bool "Demo autopilot: refuel automatically once the car has stopped with an empty tank"
+	default y
+	help
+	  Keeps the demo running unattended.  Toggle at runtime with 'plat demo on|off'.
+
+config MCUI_FW_TICK_MS
+	int "Model tick period (ms)"
+	default 10
+
+module = MCUI_FW
+module-str = mcui_fw
+source "subsys/logging/Kconfig.template.log_config"
+
+endmenu
+
+source "Kconfig.zephyr"

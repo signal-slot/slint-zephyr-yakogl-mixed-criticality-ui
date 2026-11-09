@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Generated from Cargo.toml.in by run.sh; @SLINT_DIR@ is substituted there.
+#
+# The host renderers behind tests/ui_layers: they draw the rich UI and the
+# safety layer at a panel size, with the same renderers the two cores use, so
+# that "do these two layers line up?" is answered by pixels on this machine
+# rather than by a photograph of a board.
+
+[package]
+name = "uicheck"
+version = "0.0.0"
+edition = "2021"
+
+[[bin]]
+name = "rich"
+path = "src/bin/rich.rs"
+
+[[bin]]
+name = "safety"
+path = "src/bin/safety.rs"
+
+[dependencies]
+# std here, unlike the targets: this is a host tool. The renderers are the
+# targets' own -- FemtoVG/GLES2 for the A53's GPU path, the software renderer
+# for the safe core's.
+slint = { path = "@SLINT_DIR@/api/rs/slint", default-features = false, features = ["std", "compat-1-2", "renderer-software"] }
+i-slint-renderer-femtovg = { path = "@SLINT_DIR@/internal/renderers/femtovg", features = ["opengl"] }
+i-slint-core = { path = "@SLINT_DIR@/internal/core", default-features = false, features = ["std"] }
+khronos-egl = { version = "6", features = ["dynamic"] }
+libloading = "0.8"
+png = "0.18"
+
+[build-dependencies]
+slint-build = { path = "@SLINT_DIR@/api/rs/build" }
+
+[workspace]

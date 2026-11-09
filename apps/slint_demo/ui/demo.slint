@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: Apache-2.0
+// Slint rich UI for the platform demo.  Rendered by the Slint
+// software renderer inside the unprivileged app; the top 128 px stay behind
+// the R5F safety layer.
+export component MainWindow inherits Window {
+    width: 1024px;
+    height: 600px;
+    background: #0a0e1e;
+    default-font-size: 22px;
+
+    in property <int> speed_x10: 0;
+    in property <int> fuel_ml: 0;
+    in property <bool> fuel_valid: true;
+    in property <int> hr: 0;
+    in property <bool> hr_valid: true;
+    in property <int> range_index: 0;
+    in property <int> frame: 0;
+    in-out property <int> taps: 0;
+    in property <string> touch_text: "TOUCH ME";
+
+    Rectangle {
+        y: 140px;
+        height: 460px;
+        background: @linear-gradient(180deg, #0a0e1e 0%, #1e2846 100%);
+    }
+
+    // decorative speed bar
+    Rectangle {
+        x: 60px; y: 180px; width: 900px; height: 28px;
+        border-radius: 14px;
+        background: #1c2440;
+        Rectangle {
+            x: 0; y: 0; height: parent.height;
+            width: parent.width * min(1.0, speed_x10 / 2200);
+            border-radius: 14px;
+            background: #5ac8ff;
+            animate width { duration: 150ms; }
+        }
+    }
+    Text {
+        x: 60px; y: 220px;
+        color: #dcdce6;
+        text: "SPEED " + floor(speed_x10 / 10) + "." + mod(speed_x10, 10) + " KM/H";
+    }
+    Text {
+        x: 60px; y: 260px;
+        color: #dcdce6;
+        text: fuel_valid ? "FUEL " + fuel_ml + " ML   RANGE INDEX " + range_index + " M/L LEFT" : "FUEL --";
+    }
+    Text {
+        x: 60px; y: 300px;
+        color: hr_valid ? #3cff78 : #ff4040;
+        text: hr_valid ? "HR " + hr + " BPM" : "HR -- NO SIGNAL";
+    }
+
+    // animated marker proves continuous software rendering
+    marker := Rectangle {
+        y: 360px; width: 40px; height: 40px;
+        border-radius: 20px;
+        background: #ffa03c;
+        x: 60px + mod(frame * 6, 900) * 1px;
+    }
+
+    // touch target
+    button := Rectangle {
+        x: 640px; y: 440px; width: 320px; height: 110px;
+        border-radius: 16px;
+        background: area.pressed ? #3c78c8 : #2a4a80;
+        border-width: 2px;
+        border-color: #5ac8ff;
+        Text {
+            text: root.touch_text + "  (" + root.taps + ")";
+            color: white;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: parent.width; height: parent.height;
+        }
+        area := TouchArea {
+            clicked => { root.taps += 1; }
+        }
+    }
+    Text {
+        x: 60px; y: 560px;
+        font-size: 14px;
+        color: #6e7890;
+        text: "SLINT SOFTWARE RENDERER IN AN UNPRIVILEGED APP   FRAME " + frame;
+    }
+}

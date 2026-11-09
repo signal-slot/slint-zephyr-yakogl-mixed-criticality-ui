@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The west workspace and the Zephyr SDK on a GitHub-hosted Ubuntu runner.
+# Only the two toolchains this repository builds with (A53: aarch64, R5F/M7:
+# arm) and the host tools (QEMU) are installed: the full Zephyr CI container
+# does not fit the runner's disk.
+name: zephyr-workspace
+description: west workspace from this repository's west.yml, Zephyr SDK, Python requirements, Rust
+inputs:
+  repo-path:
+    description: where this repository was checked out (the manifest repository)
+    required: true
+  sdk-version:
+    description: Zephyr SDK version (the one the pinned Zephyr asks for, zephyr/SDK_VERSION)
+    default: "1.0.1"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: host packages
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q --no-install-recommends ninja-build gperf device-tree-compiler \
+          gcc-multilib g++-multilib xz-utils
+    - name: west workspace
+      shell: bash
+      run: |
+        pip install -q west cryptography
+        west init -l "${{ inputs.repo-path }}"
+        west update --narrow -o=--depth=1
+        pip install -q -r zephyr/scripts/requirements-base.txt \
+          -r zephyr/scripts/requirements-build-test.txt -r zephyr/scripts/requirements-run-test.txt
+        west zephyr-export   # a Zephyr extension command: needs the requirements above
+        west patch apply     # zephyr/patches.yml (zephyr/patches/README.md)
+    - name: SDK version check
+      shell: bash
+      run: |
+        want=$(cat zephyr/SDK_VERSION)
+        [ "$want" = "${{ inputs.sdk-version }}" ] || { echo "zephyr/SDK_VERSION is $want, the workflow installs ${{ inputs.sdk-version }}"; exit 1; }
+    - uses: actions/cache@v4
+      id: sdk-cache
+      with:
+        path: ~/zephyr-sdk-${{ inputs.sdk-version }}
+        key: zephyr-sdk-${{ inputs.sdk-version }}-aarch64-arm-hosttools
+    - name: Zephyr SDK
+      if: steps.sdk-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        v=${{ inputs.sdk-version }}
+        cd ~
+        curl -sSfL -o sdk.tar.xz \
+          "https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v$v/zephyr-sdk-${v}_linux-x86_64_minimal.tar.xz"
+        tar xf sdk.tar.xz && rm sdk.tar.xz
+        cd "zephyr-sdk-$v" && ./setup.sh -t aarch64-zephyr-elf -t arm-zephyr-eabi -h
+    - name: register the SDK
+      shell: bash
+      run: |
+        cd ~/zephyr-sdk-${{ inputs.sdk-version }} && ./setup.sh -c
+        echo "ZEPHYR_SDK_INSTALL_DIR=$HOME/zephyr-sdk-${{ inputs.sdk-version }}" >> "$GITHUB_ENV"
+    - name: Rust (the bare-metal targets of the A53, the R5F and the M7) and Slint
+      shell: bash
+      run: |
+        curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+        "$HOME/.cargo/bin/rustup" target add aarch64-unknown-none armv7r-none-eabihf thumbv7em-none-eabihf
+        "$HOME/.cargo/bin/rustup" component add rust-src   # -Z build-std (the R5F and the rich UI)
+        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        echo "MCUI_SLINT_DIR=$GITHUB_WORKSPACE/modules/lib/slint" >> "$GITHUB_ENV"

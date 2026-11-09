@@ -1,0 +1,230 @@
+# SPDX-License-Identifier: Apache-2.0
+
+menu "Application Supervisor"
+
+config MCUI_AUTOSTART_APP
+	string "Embedded app to load and start automatically at boot"
+	default "cluster"
+	help
+	  Name of an embedded package to load+start as soon as the Supervisor is
+	  up, so a standalone power-on shows the full meter without any shell
+	  command.  Empty to disable.
+
+config MCUI_RICH_UI_SLINT
+	bool "Rich UI: the Slint cluster and medical monitor drawn by the GPU inside the Supervisor"
+	depends on YAKOGL && YAKOGL_DRV_GPU_PVR && MCUI_LINK_IPM
+	help
+	  Slint's FemtoVG renderer needs the whole OpenGL ES 2.0 API in its own
+	  address space, so it runs trusted, in the Supervisor (core/rich_ui.c),
+	  and draws into scan-out buffers handed to the R5F like a composited
+	  application frame. The program is this repository's crate
+	  (supervisor/rich_ui): the meter cluster or the medical monitor, the
+	  scene the R5F's safety layer shows (the snapshot's `scene`). The
+	  picture follows the application in slot 0: while it is RUNNING the
+	  rich UI is shown, otherwise the frames are sent with app_alive = 0 and
+	  the R5F paints its opaque background. The R5F-owned elements are not
+	  drawn (the UI's standalone property is off). Needs yakogl's two Zephyr
+	  modules (driver/ for the PowerVR driver, CONFIG_YAKOGL_DRV_GPU_PVR, and
+	  the root for YakoGL); build with -DSLINT_NOSTD_DIR and
+	  -DNOSTD_PATCH_DIR (see core/rich_ui.cmake).
+
+if MCUI_RICH_UI_SLINT
+
+config MCUI_RICH_UI_HEAP_KB
+	int "UI heap for Slint/FemtoVG (KiB)"
+	default 49152
+
+config MCUI_RICH_UI_STACK_SIZE
+	int "Stack of the rich UI thread (bytes)"
+	default 262144
+
+config MCUI_RICH_UI_PRIORITY
+	int "Priority of the rich UI thread"
+	default 6
+
+config MCUI_RICH_UI_DOWN_HOLD_MS
+	int "Keep showing the safety layer alone this long after the app stopped (ms)"
+	default 0
+	help
+	  The rich UI follows the application slot: it is hidden while the slot
+	  is not RUNNING. A faulted application is usually back within about
+	  100 ms, so the safety-only picture is not visible to a person. A
+	  demonstration can hold it for this long; the application's own
+	  restart is not delayed, only the picture.
+
+endif # MCUI_RICH_UI_SLINT
+
+config MCUI_MAX_APPS
+	int "Application slots"
+	range 1 2
+	default 2
+
+config MCUI_MAX_APP_THREADS
+	int "Threads per application (including main)"
+	range 1 8
+	default 4
+
+config MCUI_APP_HEAP_MAX
+	int "Per-slot app heap partition (bytes)"
+	default 262144
+
+config MCUI_SURFACE_BYTES
+	int "Per-slot display surface partition (bytes)"
+	default 1228800
+
+config MCUI_APP_STACK_MAX
+	int "Maximum stack an app may request (bytes)"
+	default 32768
+
+config MCUI_APP_RESTART_BACKOFF_MS
+	int "Delay before the first restart after an application fault (ms)"
+	default 500
+	help
+	  Later faults inside the stable window double it (x2, x4, x8, x16; the
+	  last value is also the crash-loop delay). A platform input change still
+	  retries at once.
+
+config MCUI_APP_PRIORITY
+	int "Priority of application threads"
+	default 10
+
+config MCUI_APP_LOG_RATE
+	int "Log messages per second per app"
+	default 50
+
+config MCUI_APP_STABLE_MS
+	int "Run time after which an app instance is considered stable"
+	default 5000
+
+config MCUI_CRASH_LOOP_COUNT
+	int "Faults within the window that constitute a crash loop"
+	default 5
+
+config MCUI_CRASH_LOOP_WINDOW_MS
+	int "Crash loop detection window (ms)"
+	default 60000
+
+config MCUI_AB_MAX_TRIES
+	int "Boot attempts of a trial slot before rollback"
+	default 3
+
+config MCUI_DISPLAY_FPS
+	int "Compositor rate (fallback when no vsync is reported by the R5F)"
+	default 60
+
+config MCUI_DISPLAY_PRIORITY
+	int "Compositor thread priority"
+	default 8
+
+config MCUI_PLATFORM_SIM_PRIORITY
+	int "Platform simulation thread priority"
+	default 2
+
+choice MCUI_LINK
+	prompt "Platform link backend"
+	default MCUI_LINK_SIM
+
+config MCUI_LINK_SIM
+	bool "In-image simulation of the R5F platform firmware"
+	select MCUI_PLATFORM_CORE
+
+config MCUI_LINK_IPM
+	bool "Mailbox + shared memory to the R5F (hardware)"
+	depends on IPM
+
+endchoice
+
+config MCUI_SD_STORE
+	bool "SD card application store (A/B, rollback, app data)"
+	default y
+	depends on FILE_SYSTEM
+
+config MCUI_PROVISION_APPS
+	string "Embedded package variants written to a fresh SD card"
+	default "hello"
+
+config MCUI_DISPLAY_DEVICE
+	bool "Push composited frames to the zephyr,display device"
+	depends on DISPLAY
+
+config MCUI_SHELL
+	bool "Operator shell commands"
+	default y
+	depends on SHELL
+
+module = MCUI
+module-str = mcui
+source "subsys/logging/Kconfig.template.log_config"
+
+endmenu
+
+config MCUI_GPU_WORKER_STACK_SIZE
+	int "Stack of the GPU worker thread (GPU backend on YakoGL)"
+	default 32768
+	help
+	  GPU frames run on one worker thread (supervisor/core/gpu_service.c)
+	  instead of the app thread's privileged stack; the PowerVR driver and
+	  YakoGL need more than CONFIG_PRIVILEGED_STACK_SIZE.
+
+config MCUI_GPU_WORKER_PRIORITY
+	int "Priority of the GPU worker thread"
+	default 5
+
+config MCUI_TEXT_GUARD
+	bool "Lab diagnostic: detect writes to the Supervisor's code and rodata"
+	select CRC
+	help
+	  CRCs every 4 KiB page of .text and .rodata at boot and re-checks them
+	  periodically. The A53 cannot write these (read-only mapping), so a
+	  change means a bus master (GPU, R5F, DMA) wrote there; the first
+	  mismatch is logged with the page address and its first words.
+
+if MCUI_TEXT_GUARD
+
+config MCUI_TEXT_GUARD_PERIOD_MS
+	int "Check period in milliseconds"
+	default 500
+
+config MCUI_TEXT_GUARD_MAX_KB
+	int "Largest region covered, in KiB"
+	default 4096
+
+endif
+
+config MCUI_R5_BOOT
+	bool "Start the MCU R5F platform firmware from the Supervisor via TISCI"
+	depends on TISCI
+	help
+	  U-Boot loads r5_ddr.bin/r5_tcm.bin into DDR; the Supervisor powers the
+	  R5FSS, configures the core through TISCI processor control, copies the
+	  TCM springboard and releases the core (see docs/remoteproc-bringup.md).
+
+if MCUI_R5_BOOT
+
+config MCUI_R5_BOOT_AUTO
+	bool "Start the R5F automatically at boot"
+	default y
+
+config MCUI_R5_TCM_BLOB_ADDR
+	hex "Physical address where the boot loader placed r5_tcm.bin"
+	default 0x9b880000
+
+config MCUI_R5_DDR_IMAGE_ADDR
+	hex "Physical address r5_ddr.bin runs from (its natural addresses)"
+	default 0x9b900000
+
+config MCUI_R5_DDR_STAGE_ADDR
+	hex "Physical address r5_ddr.bin was staged at (0 = already in place)"
+	default 0
+	help
+	  A loader that cannot write the R5F carveout (kexec from Linux: the
+	  region is reserved, not RAM, for its relocation code) places the image
+	  in ordinary RAM; the Supervisor copies it to its running address before
+	  releasing the R5F.
+
+config MCUI_R5_DDR_IMAGE_SIZE
+	hex "Bytes to copy from the staging address"
+	default 0x600000
+	depends on MCUI_R5_DDR_STAGE_ADDR != 0
+
+endif

@@ -1,0 +1,260 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Toradex Verdin AM62P on Dahlia — MCU-domain Cortex-R5F, host of the
+ * Platform Firmware.  Console on Verdin UART_4 (mcu_uart0).
+ *
+ * DDR carve-out = the Linux reserved regions of mcu_r5fss0_core0 (Verdin
+ * AM62P device tree, docs/porting.md):
+ *   0x9b800000  1 MiB  vrings (mcu_r5fss0_core0_dma_memory_region)
+ *   0x9b900000 64 KiB  resource table (must start the firmware region)
+ *   0x9b910000 64 KiB  RAM console (remoteproc trace0)
+ *   0x9ba00000 12 MiB  Zephyr R5F image
+ *   0x9c600000  2 MiB  platform link shared memory (same address on the A53)
+ * Mailbox: cluster 1 (0x29010000); this core receives only user 2 (VIM 241),
+ * the A53 uses user 0 (GIC SPI 77).  Console mcu_uart0 = Verdin UART_4
+ * (SODIMM 151/153), VIM 217.
+ */
+
+/dts-v1/;
+
+#include <ti/am62p54_mcu_r5.dtsi>
+#include <freq.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/pinctrl/ti-k3-pinctrl.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <zephyr/dt-bindings/memory-attr/memory-attr-arm.h>
+
+/ {
+	model = "Toradex Verdin AM62P (Dahlia) MCU R5F";
+	compatible = "toradex,verdin_am62p";
+
+	chosen {
+		zephyr,sram = &ddr1;
+		zephyr,display = &dss1;
+		zephyr,touch = &touch;
+		zephyr,console = &mcu_uart0;
+		zephyr,shell-uart = &mcu_uart0;
+		zephyr,ipc = &ipc0;
+		zephyr,ipc_shm = &link_shm;
+		zephyr,ram-console = &ram_console;
+	};
+
+	aliases {
+		watchdog0 = &mcu_rti0;
+	};
+
+	cpus {
+		cpu@0 {
+			status = "okay";
+		};
+	};
+
+	ddr0: memory@9b800000 {
+		compatible = "mmio-sram";
+		reg = <0x9b800000 DT_SIZE_M(1)>;
+	};
+
+	rsc_table: memory@9b900000 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x9b900000 DT_SIZE_K(64)>;
+		zephyr,memory-region = "RSC_TABLE";
+		zephyr,memory-attr = <( DT_MEM_ARM(ATTR_MPU_RAM) )>;
+	};
+
+	ram_console: memory@9b910000 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x9b910000 DT_SIZE_K(64)>;
+		zephyr,memory-region = "RAM_CONSOLE";
+		zephyr,memory-attr = <( DT_MEM_ARM(ATTR_MPU_RAM_NOCACHE) )>;
+	};
+
+	ddr1: memory@9ba00000 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x9ba00000 DT_SIZE_M(12)>;
+		zephyr,memory-region = "DRAM";
+	};
+
+	link_shm: memory@9c600000 {
+		compatible = "mmio-sram";
+		reg = <0x9c600000 DT_SIZE_M(2)>;
+	};
+
+	ipc0: ipc {
+		compatible = "zephyr,mbox-ipm";
+		/* Linux mbox-mcu-r5-0: A53 tx = queue 1, rx = queue 0 -> mirrored here */
+		mboxes = <&mbox1 0>, <&mbox1 1>;
+		mbox-names = "tx", "rx";
+	};
+
+	/* Demo input devices on Dahlia GPIO (see docs/demo-hardware.md) */
+	/* Not wired on this Dahlia yet: the floating pins toggled at random, each toggle
+	 * bumped input_gen and made the Supervisor retry crashed apps immediately.
+	 */
+	demo_inputs {
+		compatible = "gpio-keys";
+		status = "disabled";
+		polling-mode; /* the TI GPIO driver has no pin interrupts on this core */
+		debounce-interval-ms = <30>;
+		nozzle: nozzle {
+			zephyr,code = <INPUT_KEY_0>;
+			gpios = <&mcu_gpio0 4 GPIO_ACTIVE_LOW>;
+			label = "fuel nozzle inserted";
+		};
+		lead0: lead0 {
+			zephyr,code = <INPUT_KEY_1>;
+			gpios = <&mcu_gpio0 5 GPIO_ACTIVE_LOW>;
+			label = "electrode RA";
+		};
+		lead1: lead1 {
+			zephyr,code = <INPUT_KEY_2>;
+			gpios = <&mcu_gpio0 6 GPIO_ACTIVE_LOW>;
+			label = "electrode LA";
+		};
+		lead2: lead2 {
+			zephyr,code = <INPUT_KEY_3>;
+			gpios = <&mcu_gpio0 7 GPIO_ACTIVE_LOW>;
+			label = "electrode LL";
+		};
+	};
+};
+
+/* Verdin AM62P + Dahlia + DSI Display Adapter + 7" DSI display (RVT70HSDNWCA0).
+ * Pad offsets from k3-am62p-verdin.dtsi; the display's SN65DSI83 bridge and
+ * ILI2132A touch controller sit on Verdin I2C_2_DSI (main_i2c1).
+ */
+&pinctrl {
+	/* one pad per node: the TI K3 pinctrl state macros take a single pinmux entry */
+	main_i2c1_scl_default: main_i2c1_scl_default {
+		pinmux = <K3_PINMUX(0x01e8, PIN_INPUT_PULLUP, MUX_MODE_0)>; /* (C24) I2C1_SCL, SODIMM 55 */
+	};
+	main_i2c1_sda_default: main_i2c1_sda_default {
+		pinmux = <K3_PINMUX(0x01ec, PIN_INPUT_PULLUP, MUX_MODE_0)>; /* (B24) I2C1_SDA, SODIMM 53 */
+	};
+
+	dsi1_bkl_en_default: dsi1_bkl_en_default {
+		pinmux = <K3_PINMUX(0x00a0, PIN_OUTPUT, MUX_MODE_7)>; /* (P24) GPMC0_WPn.GPIO0_39, SODIMM 21 */
+	};
+
+	dsi1_int_default: dsi1_int_default {
+		pinmux = <K3_PINMUX(0x009c, PIN_INPUT, MUX_MODE_7)>; /* (AD24) GPMC0_WAIT1.GPIO0_38, SODIMM 17 */
+	};
+
+	touch_reset_default: touch_reset_default {
+		pinmux = <K3_PINMUX(0x0090, PIN_OUTPUT, MUX_MODE_7)>; /* (U24) GPMC0_BE0n_CLE.GPIO0_35, SODIMM 42 */
+	};
+
+	backlight_gpio_default: backlight_gpio_default {
+		pinmux = <K3_PINMUX(0x01b8, PIN_OUTPUT, MUX_MODE_7)>; /* (E20) SPI0_CS1.GPIO1_16 = PWM_3_DSI, SODIMM 19 */
+	};
+};
+
+&main_gpio0_1 {
+	pinctrl-0 = <&dsi1_bkl_en_default &dsi1_int_default &touch_reset_default>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&main_gpio1_0 {
+	pinctrl-0 = <&backlight_gpio_default>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&tisci {
+	status = "okay";
+	/* 35 = MCU_TIMER0 (Linux marks it reserved and leaves it off);
+	 * 244 = second power domain Linux lists for dss1 (tidss power-domains 232, 244)
+	 */
+	power-on-devices = <35 244>;
+};
+
+&dss1 {
+	width = <1024>;
+	height = <600>;
+	pixel-clock-hz = <51200000>;
+	hfront-porch = <160>;
+	hback-porch = <160>;
+	hsync-len = <5>;
+	vfront-porch = <12>;
+	vback-porch = <23>;
+	vsync-len = <10>;
+	hsync-active-low;
+	vsync-active-low;
+	tisci = <&tisci>;
+	status = "okay";
+};
+
+&dsi0 {
+	tisci = <&tisci>;
+	pixel-clock-hz = <51200000>;
+	status = "okay";
+};
+
+&main_i2c1 {
+	/* 400 kHz: the SN65DSI83 and the touch controller on the display board
+	 * are fast-mode devices; the i.MX8M Plus drives the same board's I2C at
+	 * 400 kHz (Linux imx8mp-verdin.dtsi, Verdin I2C_2_DSI). */
+	clock-frequency = <400000>;
+	pinctrl-0 = <&main_i2c1_scl_default &main_i2c1_sda_default>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	panel: sn65dsi83@2c {
+		compatible = "mcui,sn65dsi83-lvds-panel";
+		reg = <0x2c>;
+		dsi-host = <&dsi0>;
+		enable-gpios = <&main_gpio0 39 GPIO_ACTIVE_HIGH>;    /* GPIO_10_DSI = display PWR_DN# */
+		reset-gpios = <&main_gpio0 35 GPIO_ACTIVE_LOW>;      /* I2S_2_BCLK = display global reset */
+		backlight-gpios = <&main_gpio1 16 GPIO_ACTIVE_HIGH>; /* PWM_3_DSI held high */
+		data-lanes = <4>;
+		lvds-24bpp;
+		pixel-clock-hz = <51200000>;
+		width = <1024>;
+		height = <600>;
+		hfront-porch = <160>;
+		hback-porch = <160>;
+		hsync-len = <5>;
+		vfront-porch = <12>;
+		vback-porch = <23>;
+		vsync-len = <10>;
+		hsync-active-low;
+		vsync-active-low;
+	};
+
+	touch: ili2132a@41 {
+		compatible = "ilitek,ili2132a";
+		reg = <0x41>;
+		irq-gpios = <&main_gpio0 38 GPIO_ACTIVE_HIGH>;  /* DSI_1_INT# */
+		rst-gpios = <&main_gpio0 35 GPIO_ACTIVE_LOW>;   /* I2S_2_BCLK as reset */
+	};
+};
+
+&mcu_pinctrl {
+	mcu_uart0_rx_default: mcu_uart0_rx_default {
+		pinmux = <K3_PINMUX(0x0014, PIN_INPUT, MUX_MODE_0)>;
+	};
+
+	mcu_uart0_tx_default: mcu_uart0_tx_default {
+		pinmux = <K3_PINMUX(0x0018, PIN_OUTPUT, MUX_MODE_0)>;
+	};
+};
+
+&mcu_uart0 {
+	status = "okay";
+	pinctrl-0 = <&mcu_uart0_rx_default &mcu_uart0_tx_default>;
+	pinctrl-names = "default";
+	current-speed = <115200>;
+};
+
+&mcu_gpio0 {
+	status = "okay";
+};
+
+&systick_timer {
+	status = "okay";
+};
+
+&mcu_rti0 {
+	status = "okay";
+};

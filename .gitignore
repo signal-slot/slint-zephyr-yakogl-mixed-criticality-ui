@@ -1,0 +1,11 @@
+build/
+build-*/
+twister-out*/
+*.pyc
+__pycache__/
+.venv/
+*.pkg
+*.llext
+# each checkout's own development key (sdk/tools/devkey.sh)
+sdk/keys/dev_ed25519.pem
+sdk/keys/dev_ed25519.pub

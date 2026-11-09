@@ -1,0 +1,10 @@
+{
+  "app_id": "cluster",
+  "version": "1.0.0",
+  "abi": [1, 0],
+  "heap_bytes": 65536,
+  "stack_bytes": 65536,
+  "max_threads": 1,
+  "capabilities": ["sensor", "log", "time"],
+  "restart_policy": "always"
+}

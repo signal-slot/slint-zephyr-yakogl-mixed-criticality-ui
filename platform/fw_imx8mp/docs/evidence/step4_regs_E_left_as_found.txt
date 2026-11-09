@@ -1,0 +1,9 @@
+--- E. the state the board was left in: Linux owns the panel, nothing of the M7's is running
+0x32e8001c   0x00180008   LCDIF VSYN_PARA
+0x32e80200   0x03200500   LCDIF CTRLDESCL0_1   (h<<16)|w
+0x32e80208   0x00a21400   LCDIF CTRLDESCL0_3   pitch in the low half
+0x32e8020c   0xa0ea0000   LCDIF CTRLDESCL_LOW0_4   ** the scan-out address **
+0x32e80210   0x00000000   LCDIF CTRLDESCL_HIGH0_4
+0x32e80214   0x89000000   LCDIF CTRLDESCL0_5   bit31 layer EN, bit30 SHADOW_LOAD
+0x32e60004   0x80100400   DSIM  STATUS         bit31 PLL stable
+0x30680000   0x03c20021   PWM3  PWMCR          bit0 backlight EN

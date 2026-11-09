@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+tests:
+  mcui.pkg:
+    platform_allow:
+      - native_sim
+      - native_sim/native/64
+      - qemu_cortex_a53
+      - qemu_cortex_r5
+    integration_platforms:
+      - native_sim
+    tags:
+      - mcui
+      - security
+    harness: ztest

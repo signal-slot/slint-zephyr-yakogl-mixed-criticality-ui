@@ -1,0 +1,135 @@
+From e2e55b645279308385dd492d649c54d6880056ff Mon Sep 17 00:00:00 2001
+From: Tasuku Suzuki <tasuku.suzuki@signal-slot.co.jp>
+Date: Fri, 18 Sep 2026 05:27:11 +0900
+Subject: [PATCH] sync: make the critical section work on SMP
+
+The critical section is irq_lock only. That stops the interrupts of the
+calling CPU and nothing else, so on an SMP build it does not exclude the
+other cores, and the lazy initialisation of static kernel objects
+(object.rs, StaticKernelObject::get) runs inside one: in principle two
+cores can initialise the same k_mutex or semaphore at once, losing a
+thread that already waits on it. The comment above the implementation
+says it has only been tested on a single CPU.
+
+Keep the interrupt lock (a section must not be preempted, and with
+interrupts off the thread cannot migrate, so the CPU id stays valid) and
+add a recursive spinlock on top of it: the owning CPU id in an atomic,
+the nesting depth per CPU. Critical sections may nest, which is why the
+depth is counted rather than using a Zephyr spinlock directly.
+
+zr_cpu_id() in the bindgen seed header is arch_curr_cpu()->id, the CPU
+index, or 0 on a non-SMP build. (arch_proc_id() is the hardware id: on
+arm64 the raw MPIDR, whose bit 31 is always set.)
+
+Tested on qemu_cortex_a53/qemu_cortex_a53/smp with two and four CPUs and
+on a four-core Verdin AM62P: samples/philosophers prints its statistics
+as it does without the patch. No failure has been traced to this race;
+the patch closes it on the strength of the reasoning above.
+---
+ zephyr-sys/wrapper.h | 16 ++++++++++++++++
+ zephyr/src/sys.rs    | 42 +++++++++++++++++++++++++++++++++++-------
+ 2 files changed, 51 insertions(+), 7 deletions(-)
+
+diff --git a/zephyr-sys/wrapper.h b/zephyr-sys/wrapper.h
+index dbb3842..7ca89b5 100644
+--- a/zephyr-sys/wrapper.h
++++ b/zephyr-sys/wrapper.h
+@@ -140,3 +140,19 @@ static inline int zr_irq_lock(void) {
+ static inline void zr_irq_unlock(int key) {
+ 	irq_unlock(key);
+ }
++
++/*
++ * The CPU this code is running on.  Needed by the critical-section
++ * implementation to tell "we already hold it" from "another CPU holds it".
++ * Only meaningful with interrupts locked, which is when it is called.
++ */
++static inline int zr_cpu_id(void) {
++#ifdef CONFIG_SMP
++	/* arch_curr_cpu()->id is the CPU index, 0..CONFIG_MP_MAX_NUM_CPUS-1.
++	 * (arch_proc_id() is the hardware id instead: on arm64 that is the raw
++	 * MPIDR, whose bit 31 is always set.) */
++	return (int)arch_curr_cpu()->id;
++#else
++	return 0;
++#endif
++}
+diff --git a/zephyr/src/sys.rs b/zephyr/src/sys.rs
+index e16c255..40b756b 100644
+--- a/zephyr/src/sys.rs
++++ b/zephyr/src/sys.rs
+@@ -39,11 +39,11 @@ pub fn uptime_get() -> i64 {
+     unsafe { crate::raw::k_uptime_get() }
+ }
+ 
+-// The below implementation, based on interrupt locking has only been tested on single CPU.  The
+-// implementation suggests it should work on SMP, and can be tested.  The docs for irq_lock()
+-// explicitly state that it cannot be used from userspace. Unfortunately, spinlocks have
+-// incompatible semantics with critical sections, so to work with userspace we'd need probably a
+-// syscall.
++// Interrupt locking is the basis of the critical section here.  On an SMP build that is not
++// enough on its own -- it stops the interrupts of the calling CPU and nothing else -- so a
++// recursive spinlock over the interrupt lock keeps the other CPUs out as well.  The docs for
++// irq_lock() explicitly state that it cannot be used from userspace, so to work with userspace
++// we'd need probably a syscall.
+ #[cfg(CONFIG_USERSPACE)]
+ compile_error!("Critical-section implementation does not work with CONFIG_USERSPACE");
+ 
+@@ -56,24 +56,52 @@ pub mod critical {
+ 
+     use core::{
+         ffi::c_int,
+-        sync::atomic::{fence, Ordering},
++        sync::atomic::{fence, AtomicI32, AtomicU32, Ordering},
+     };
+ 
+     use critical_section::RawRestoreState;
+-    use zephyr_sys::{zr_irq_lock, zr_irq_unlock};
++    use zephyr_sys::{zr_cpu_id, zr_irq_lock, zr_irq_unlock};
++
++    /// The number of CPUs the build can run on; one on a non-SMP build.
++    const CPUS: usize = crate::kconfig::CONFIG_MP_MAX_NUM_CPUS as usize;
++    /// No CPU is inside a critical section.
++    const NO_OWNER: i32 = -1;
++
++    /// The CPU currently inside a critical section, or `NO_OWNER`.
++    static OWNER: AtomicI32 = AtomicI32::new(NO_OWNER);
++    /// How deep that CPU has nested them (critical sections may nest, Zephyr
++    /// spinlocks may not, so the nesting is counted here).
++    static NEST: [AtomicU32; CPUS] = [const { AtomicU32::new(0) }; CPUS];
+ 
+     struct ZephyrCriticalSection;
+     critical_section::set_impl!(ZephyrCriticalSection);
+ 
+     unsafe impl critical_section::Impl for ZephyrCriticalSection {
+         unsafe fn acquire() -> RawRestoreState {
++            // With the interrupts of this CPU locked, this thread cannot be
++            // preempted and so cannot move to another CPU: the id below stays
++            // right for as long as the section is held.
+             let res = zr_irq_lock();
++            let cpu = zr_cpu_id();
++            if OWNER.load(Ordering::Relaxed) != cpu {
++                while OWNER
++                    .compare_exchange_weak(NO_OWNER, cpu, Ordering::Acquire, Ordering::Relaxed)
++                    .is_err()
++                {
++                    core::hint::spin_loop();
++                }
++            }
++            NEST[cpu as usize].fetch_add(1, Ordering::Relaxed);
+             fence(Ordering::Acquire);
+             res as RawRestoreState
+         }
+ 
+         unsafe fn release(token: RawRestoreState) {
+             fence(Ordering::Release);
++            let cpu = zr_cpu_id();
++            if NEST[cpu as usize].fetch_sub(1, Ordering::Relaxed) == 1 {
++                OWNER.store(NO_OWNER, Ordering::Release);
++            }
+             zr_irq_unlock(token as c_int);
+         }
+     }
+-- 
+2.55.0
+

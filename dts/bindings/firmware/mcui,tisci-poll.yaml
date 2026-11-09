@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+description: |
+  Polling TISCI client over the TI K3 secure proxy.  For cores whose
+  interrupt controller has no secure-proxy RX line (AM62P MCU R5F).
+
+compatible: "mcui,tisci-poll"
+
+include: base.yaml
+
+properties:
+  reg:
+    required: true
+    description: target_data, rt and scfg regions of the secure proxy (in that order)
+  reg-names:
+    required: true
+  ti,host-id:
+    type: int
+    required: true
+    description: TISCI host id of this core (AM62P MCU_0_R5_0 = 30)
+  tx-thread:
+    type: int
+    required: true
+    description: secure proxy thread for requests (MCU_0_R5_0 write low priority = 19)
+  rx-thread:
+    type: int
+    required: true
+    description: secure proxy thread for responses (MCU_0_R5_0 read response = 18)
+  timeout-ms:
+    type: int
+    default: 1000
+    description: response timeout
+
+  power-on-devices:
+    type: array
+    description: |
+      TISCI device IDs switched on right after the version handshake, before
+      any other driver initialises (e.g. the MCU timer that Linux leaves
+      powered off when it marks it reserved).

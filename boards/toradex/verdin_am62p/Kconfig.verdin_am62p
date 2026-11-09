@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# The R5F target of the extension (board.yml); the A53 target's select is in
+# yakogl's Kconfig.verdin_am62p.
+
+config BOARD_VERDIN_AM62P
+	select SOC_AM62P54_MCU_R5F0_0 if BOARD_VERDIN_AM62P_AM62P54_MCU_R5F0_0

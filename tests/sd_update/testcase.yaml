@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+tests:
+  mcui.supervisor.sd_update:
+    platform_allow:
+      - qemu_cortex_a53
+    tags:
+      - mcui
+      - update
+    timeout: 300
+    harness: ztest

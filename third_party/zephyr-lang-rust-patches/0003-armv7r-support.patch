@@ -1,0 +1,106 @@
+From d4d96fa8ffd400412d7a3242b9e488b4091af52f Mon Sep 17 00:00:00 2001
+From: Tasuku Suzuki <tasuku.suzuki@signal-slot.co.jp>
+Date: Sat, 19 Sep 2026 08:10:54 +0900
+Subject: [PATCH] arch: add Cortex-R (armv7r) support
+
+An AM62P has four Cortex-A53 and a Cortex-R5F, and the same application
+tree wants to build for both. The module maps Zephyr's architecture to a
+Rust target and refuses to build for one it does not know, and Cortex-R
+was not known, so CONFIG_RUST could not be set on the R5F at all.
+
+Two things are different from the architectures already mapped.
+
+The FPU. The hard-float target armv7r-none-eabihf assumes a
+double-precision FPU, but Zephyr builds this core with -mfpu=vfpv3xd,
+which is single precision. Rust code emitting a double-precision
+instruction would take an undefined-instruction exception on the first
+one. CONFIG_VFP_FEATURE_SINGLE_PRECISION therefore adds
+-C target-feature=-fp64, which matches what the C side is built with.
+A core built without an FPU takes the soft-float target instead.
+
+The core library. Neither armv7r target ships a prebuilt rust-std, so
+there is nothing for `rustup target add` to install and cargo has to
+build core and alloc from source. CONFIG_RUST_BUILD_STD passes
+-Z build-std=core,alloc, and defaults to y on ARMV7_R because there is
+no other way to build for it. It needs a nightly toolchain and the
+rust-src component.
+
+Tested by building the module's own samples/hello_world for
+verdin_am62p/am62p54/mcu_r5f0_0: cargo builds core and alloc into
+librustapp.a for armv7r-none-eabihf with target-feature=-fp64, and the
+image links against the v7-r+fp.sp libgcc. It has not been run on that
+core yet.
+---
+ CMakeLists.txt | 20 ++++++++++++++++++++
+ Kconfig        | 10 +++++++++-
+ 2 files changed, 29 insertions(+), 1 deletion(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 472b9e6..d4811f7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -42,6 +42,19 @@ function(_rust_map_target)
+   elseif(CONFIG_ARM64)
+     # Cortex-A (AArch64): the same bare-metal target as the no_std UI crates.
+     set(RUST_TARGET "aarch64-unknown-none" PARENT_SCOPE)
++  elseif(CONFIG_ARMV7_R)
++    # Cortex-R. The hard-float target assumes a double-precision FPU; a core
++    # built with a single-precision one (Zephyr's -mfpu=vfpv3xd) needs the
++    # double-precision instructions turned back off, or it faults on the first
++    # one. Neither armv7r target ships a prebuilt core, so RUST_BUILD_STD.
++    if(CONFIG_FPU)
++      set(RUST_TARGET "armv7r-none-eabihf" PARENT_SCOPE)
++      if(CONFIG_VFP_FEATURE_SINGLE_PRECISION)
++        set(RUST_TARGET_FEATURES "-fp64" PARENT_SCOPE)
++      endif()
++    else()
++      set(RUST_TARGET "armv7r-none-eabi" PARENT_SCOPE)
++    endif()
+   elseif(CONFIG_RISCV)
+     if(CONFIG_RISCV_ISA_RV64I)
+       # TODO: Should fail if the extensions don't match.
+@@ -176,6 +189,13 @@ function(rust_cargo_application)
+   # For each module in zephyr-rs, add entry both to the .cargo/config template and for the
+   # command line, since either invocation will need to see these.
+   set(command_paths)
++  if(RUST_TARGET_FEATURES)
++    list(APPEND command_paths
++      "--config" "build.rustflags=[\\\"-C\\\",\\\"target-feature=${RUST_TARGET_FEATURES}\\\"]")
++  endif()
++  if(CONFIG_RUST_BUILD_STD)
++    list(APPEND command_paths "-Z" "build-std=core,alloc")
++  endif()
+   set(config_paths "")
+   message(STATUS "Processing crates: ${ZEPHYR_RS_MODULES}")
+   foreach(module IN LISTS LIB_RUST_CRATES)
+diff --git a/Kconfig b/Kconfig
+index 456f89c..03836ec 100644
+--- a/Kconfig
++++ b/Kconfig
+@@ -7,7 +7,7 @@ menu "Rust Language Support"
+ 
+ config RUST_SUPPORTED
+ 	bool
+-	default y if ((CPU_CORTEX_M || ARM64 || \
++	default y if ((CPU_CORTEX_M || ARM64 || ARMV7_R || \
+ 				(RISCV && !RISCV_ISA_RV32E && !RISCV_ISA_RV128I) || \
+ 				(ARCH_POSIX && 64BIT) || \
+ 				HEXAGON) && \
+@@ -24,6 +24,14 @@ config RUST
+ 
+ if RUST
+ 
++config RUST_BUILD_STD
++	bool "Build the Rust core library from source"
++	default y if ARMV7_R
++	help
++	  Pass -Z build-std=core,alloc to cargo, for a target that has no
++	  prebuilt rust-std to install: the armv7r ones are like that. Needs a
++	  nightly toolchain and the rust-src component.
++
+ config RUST_ALLOC
+ 	bool "Support an allocator in Rust code"
+ 	help
+-- 
+2.55.0
+

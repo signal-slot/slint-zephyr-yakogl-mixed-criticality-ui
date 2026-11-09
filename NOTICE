@@ -1,0 +1,20 @@
+slint-zephyr-yakogl-mixed-criticality-ui
+Copyright 2026 Signal Slot Inc.
+
+Licensed under the Apache License, Version 2.0 (LICENSE, also
+LICENSES/Apache-2.0.txt). Each file's SPDX line says which licence applies
+to it; the full licence texts are in LICENSES/.
+
+Third-party components:
+- third_party/monocypher: BSD-2-Clause OR CC0-1.0 (see LICENCE.md there)
+- include/mcui/font_sans.h, include/mcui/font_display.h: glyph bitmaps
+  rasterised from Noto Sans, Copyright 2022 The Noto Project Authors
+  (https://github.com/notofonts/latin-greek-cyrillic), SIL Open Font
+  License 1.1 (LICENSES/OFL-1.1.txt)
+- platform/fw_imx8mp/dts/mcui-imx8mp_hmp_overlay.dts: derived from
+  Toradex's verdin-imx8mp_hmp_overlay, GPL-2.0-only OR MIT
+
+Images:
+- supervisor/rich_ui/ui/assets/slint-logo.png, include/mcui/slint_logo.h: the
+  Slint logo, a trademark of SixtyFPS GmbH, used with permission to show
+  that the UI is built with Slint. Not covered by the licence above.

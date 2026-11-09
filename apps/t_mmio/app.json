@@ -1,0 +1,2 @@
+{ "app_id": "t_mmio", "version": "1.0.0", "abi": [1, 0], "heap_bytes": 16384, "stack_bytes": 16384,
+  "max_threads": 1, "surface_bytes": 0, "capabilities": ["log","time"], "restart_policy": "always" }

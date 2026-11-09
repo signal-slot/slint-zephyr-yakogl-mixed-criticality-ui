@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+identifier: verdin_am62p/am62p54/mcu_r5f0_0
+name: Toradex Verdin AM62P MCU R5F
+type: mcu
+arch: arm
+toolchain:
+  - zephyr
+  - gnuarmemb
+ram: 14336
+supported:
+  - uart
+  - gpio
+  - watchdog
+vendor: toradex

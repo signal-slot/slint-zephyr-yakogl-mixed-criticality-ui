@@ -1,0 +1,12 @@
+{
+  "app_id": "gpu_demo",
+  "version": "1.0.0",
+  "abi": [1, 0],
+  "heap_bytes": 16384,
+  "stack_bytes": 16384,
+  "max_threads": 1,
+  "surface_bytes": 1228800,
+  "gpu_max_contexts": 1,
+  "capabilities": ["display", "gpu", "log", "time"],
+  "restart_policy": "always"
+}

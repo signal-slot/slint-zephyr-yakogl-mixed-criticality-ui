@@ -1,0 +1,11 @@
+{
+  "app_id": "slint_demo",
+  "version": "1.0.0",
+  "abi": [1, 0],
+  "heap_bytes": 3145728,
+  "stack_bytes": 65536,
+  "max_threads": 1,
+  "surface_bytes": 1228800,
+  "capabilities": ["display", "input", "sensor", "log", "time"],
+  "restart_policy": "always"
+}

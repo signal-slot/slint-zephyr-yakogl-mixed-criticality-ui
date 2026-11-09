@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Patches on top of the Zephyr revision pinned in west.yml, for `west patch`
+# (zephyr/scripts/west_commands/patch.py): after `west update`, run
+#
+#   west patch apply
+#
+# Why each one is needed: zephyr/patches/README.md.
+patches:
+  - path: zephyr/0001-arm64-mmu-tag-every-translation-with-an-asid.patch
+    sha256sum: e1bfa04df7758c3fa17e18b4f15580a689f57f0197452d6ba7dd1a7e9498780f
+    module: zephyr
+    author: Tasuku Suzuki
+    email: tasuku.suzuki@signal-slot.co.jp
+    date: 2026-09-15
+    upstreamable: true

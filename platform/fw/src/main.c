@@ -1,0 +1,166 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Platform Firmware — MCU R5F.
+ *
+ * Owns critical values, warnings, the safety display layer and the A53
+ * heartbeat monitor.  The portable logic is in lib/platform_core;
+ * this file binds it to Zephyr: timing, inputs, watchdog, link and display.
+ */
+
+#include "fw.h"
+#include <zephyr/logging/log.h>
+#include <zephyr/drivers/watchdog.h>
+#include <mcui/platform_core.h>
+
+LOG_MODULE_REGISTER(mcui_fw, CONFIG_MCUI_FW_LOG_LEVEL);
+
+static struct plat plat;
+static struct k_mutex plat_lock;
+
+struct plat *fw_plat(void)
+{
+	return &plat;
+}
+
+struct plat *fw_plat_get(void)
+{
+	return &plat;
+}
+
+void fw_plat_lock(void)
+{
+	k_mutex_lock(&plat_lock, K_FOREVER);
+}
+
+void fw_plat_unlock(void)
+{
+	k_mutex_unlock(&plat_lock);
+}
+
+void plat_on_a53_lost(struct plat *p)
+{
+	ARG_UNUSED(p);
+	/* Second-stage recovery: the A53 domain is reset through the
+	 * TISCI processor-control API of the device manager.  Until that is
+	 * wired up, the event is logged and the safety layer switches to
+	 * its opaque background on its own.
+	 */
+	LOG_ERR("A53 heartbeat lost: requesting A53 domain reset (TISCI, Phase 1 TODO)");
+}
+
+#if defined(CONFIG_WATCHDOG) && DT_HAS_ALIAS(watchdog0)
+static const struct device *wdt = DEVICE_DT_GET(DT_ALIAS(watchdog0));
+static int wdt_chan = -1;
+
+static void fw_wdt_setup(void)
+{
+	struct wdt_timeout_cfg cfg = {
+		.window = {.min = 0, .max = 500},
+		.flags = WDT_FLAG_RESET_SOC,
+	};
+
+	if (!device_is_ready(wdt)) {
+		LOG_WRN("watchdog not ready");
+		return;
+	}
+	wdt_chan = wdt_install_timeout(wdt, &cfg);
+	if (wdt_chan >= 0) {
+		wdt_setup(wdt, WDT_OPT_PAUSE_HALTED_BY_DBG);
+	}
+}
+
+static void wdt_feed_now(void)
+{
+	if (wdt_chan >= 0) {
+		wdt_feed(wdt, wdt_chan);
+	}
+}
+#else
+static void fw_wdt_setup(void)
+{
+}
+static void wdt_feed_now(void)
+{
+}
+#endif
+
+int main(void)
+{
+	struct plat_inputs in;
+	uint64_t now = (uint64_t)k_uptime_get();
+#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+	int64_t next_render = 0;
+	int64_t next_touch = 0;
+#endif
+	uint32_t ticks = 0;
+
+	LOG_INF("Platform Firmware on %s (tick %d ms)", CONFIG_BOARD_TARGET,
+		CONFIG_MCUI_FW_TICK_MS);
+	k_mutex_init(&plat_lock);
+	plat_init(&plat, now);
+	fw_inputs_init();
+	fw_link_init();
+#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+	if (fw_display_init() != 0) {
+		LOG_ERR("display init failed: running without the panel");
+	}
+#endif
+	fw_wdt_setup();
+
+	for (;;) {
+		now = (uint64_t)k_uptime_get();
+#if defined(CONFIG_MCUI_FW_BRINGUP_DIAG)
+		if (ticks < 3) {
+			printk("main: iteration %u at %llu ms\n", ticks, (unsigned long long)now);
+		}
+#endif
+		fw_inputs_read(&in);
+
+		fw_plat_lock();
+		plat_set_inputs(&plat, &in);
+		fw_link_poll(&plat, now);
+		bool published = plat_tick(&plat, now);
+
+		fw_inputs_demo(&plat);
+		struct cluster_ecg_block blk;
+
+		while (plat_ecg_pop(&plat, &blk)) {
+			fw_link_send_ecg(&blk);
+		}
+		if (published) {
+			fw_link_send_snapshot(&plat.snap);
+		}
+#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+		if ((int64_t)now >= next_render) {
+			/* -EBUSY: the back buffer is still on screen; retry next tick */
+			if (fw_display_render(&plat) != -EBUSY) {
+				next_render = (int64_t)now + 1000 / 30;
+			}
+		}
+#endif
+		fw_plat_unlock();
+
+#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+		/* The touch controller sits on the panel, so it is polled only where
+		 * the panel is driven; display_hw.c is the only definition of
+		 * fw_touch_poll() and is built with the DSS display.
+		 */
+		if ((int64_t)now >= next_touch) {
+			fw_touch_poll();
+			next_touch = (int64_t)now + 30;
+		}
+#endif
+
+		/* The watchdog is fed only while the model and the render loop make progress. */
+		wdt_feed_now();
+		if (++ticks % (5000 / CONFIG_MCUI_FW_TICK_MS) == 0) {
+			LOG_INF("t=%llu ms a53=%s apps_alive=%d warnings=0x%x safety_frame=%u fuel=%d mL hr=%d",
+				(unsigned long long)now, plat.a53_alive ? "alive" : "LOST",
+				plat_rich_ui_alive(&plat), plat.snap.warnings, plat.safety_frame,
+				plat.fuel_ml, plat.heart_rate);
+		}
+		k_sleep(K_MSEC(CONFIG_MCUI_FW_TICK_MS));
+	}
+	return 0;
+}

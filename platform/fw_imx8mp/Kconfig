@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: Apache-2.0
+
+menu "Platform Firmware (Cortex-M7, Verdin iMX8M Plus)"
+
+config MCUI_M7_SLINT
+	bool "Render the safety layer with Slint (software renderer, Rust staticlib)"
+	default y
+	help
+	  Draws platform/fw/ui/safety.slint with Slint's software renderer, the
+	  same crate the AM62P R5F firmware uses, built for thumbv7em-none-eabihf.
+	  Needs cargo with the thumbv7em-none-eabihf target and a Slint checkout
+	  at MCUI_SLINT_DIR (scripts/env.sh sets it).
+
+config MCUI_M7_TAKEOVER_AT_BOOT
+	bool "Drive the panel from the first frame, without waiting for Linux"
+	default n
+	help
+	  Route 3 of docs/integration.md: the M7 owns the LCDIF from the moment
+	  it starts, so no crash on any other core can blank the panel. It is
+	  off by default because the M7 must not write -- or even read -- the
+	  LCDIF while Linux's DRM still drives it: the MEDIAMIX power domain can
+	  be down, and a read of a block that is off is a bus fault, not a zero.
+	  With it off, Linux releases the chain and then sets the takeover knob
+	  in the control block (src/m7_mem.h), which is what
+	  docs/step4-panel-takeover.md does.
+
+config MCUI_M7_TOUCH
+	bool "Read the display's touch controller (ILI2132 on I2C2)"
+	default n
+	depends on INPUT && I2C && GPIO
+	help
+	  src/touch_m7.c with boards/touch.overlay and touch.conf: this core
+	  takes I2C2, GPIO4_IO25 and GPIO5_IO00 after the A53 image has
+	  brought the bridge up, and keeps the touch state for the A53
+	  restart on touch.
+
+config MCUI_M7_TOUCH_DIAG
+	bool "Report the touch path's state on UART1 (diagnostic)"
+	depends on MCUI_M7_TOUCH
+	default n
+	help
+	  src/touch_m7.c: the init results, one direct read of the controller
+	  and GPIO4_IO25's level and interrupt state every second, on UART1.
+
+config MCUI_M7_FRAME_REPORT
+	bool "Report frame pacing per stretch on UART1 (diagnostic)"
+	default n
+	help
+	  src/frame_stats.c: when the M7 changes between blending into A53
+	  frames and showing its layer alone, one line on UART1 for the stretch
+	  that ended: flips, vblanks missed and why, the worst gap, the first
+	  three, render and composite times, the worst render drawn ahead; and
+	  a 10 kHz PC profile of the first renders with the M7 alone.
+	  Measurement only: never in a product image.
+
+config MCUI_M7_A53_RESTART
+	bool "Take the A53 side down while the screen is touched; boot it again on release"
+	default n
+	depends on MCUI_M7_TOUCH
+	help
+	  src/a53_power_m7.c, the M7 side of include/cluster/a53_power.h. The
+	  A53 image must be built with the matching option
+	  (YAKOGL_BOARD_IMX8MP_ROUTE3_A53_RESTART) and the loader must be safe
+	  to enter again.
+
+config MCUI_M7_FIRST_FRAME_WAIT_MS
+	int "Handed-over cold start: how long the first picture waits for the A53's frame (ms of uptime)"
+	default 2000
+	range 0 10000
+	help
+	  When an A53 started this core and handed over its ring's session
+	  (m7_mem.h, a53_session), the first picture on the panel is that
+	  A53's frame with the safety layer composited over it; until then
+	  nothing is flipped and the backlight stays off. This bounds the
+	  wait: past it, or as soon as the A53's heartbeat stops, the safety
+	  layer goes up over black. The A53 publishes its first frame about
+	  450 ms after it starts this core (2026-10-29 timeline).
+
+config MCUI_M7_TICK_MS
+	int "Model tick period (ms)"
+	default 10
+
+config MCUI_M7_RENDER_HZ
+	int "Safety layer redraw rate when the M7 paints the whole screen (Hz)"
+	default 10
+	help
+	  The rate for the fallback picture only: no A53 frame to blend into,
+	  so the M7 paints what is underneath as well as the layer over it, and
+	  that costs the whole screen. The AM62P firmware redraws at 10 fps for
+	  the same reason, and a core whose other job is a control loop should
+	  not spend all of itself on a picture nobody is waiting for.
+
+	  It does not pace the integrated path. There the safety layer is
+	  blended into the frame the A53 published and the flip waits for the
+	  LCDIF to latch at a vblank, so the panel's own 60.57 Hz is the clock.
+
+# platform/fw/src/display_slint.c is compiled into this image, so the two
+# symbols it reads have to exist here too, with the same meaning.
+config MCUI_FW_SLINT_HEAP_KB
+	int "UI heap for the Slint safety layer (KiB)"
+	default 3072
+	depends on MCUI_M7_SLINT
+	help
+	  Static arena for the item tree, the text layout and the renderer's
+	  dirty-region state (platform/fw/src/display_slint.c). It lives in the
+	  cacheable part of the M7's DDR window (src/m7_mem.h).
+
+module = MCUI_FW
+module-str = mcui_fw
+source "subsys/logging/Kconfig.template.log_config"
+
+endmenu
+
+source "Kconfig.zephyr"

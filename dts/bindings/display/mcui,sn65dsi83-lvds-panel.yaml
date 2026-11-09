@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+description: LVDS panel driven through a TI SN65DSI83 DSI-to-LVDS bridge (I2C configured)
+
+compatible: "mcui,sn65dsi83-lvds-panel"
+
+include: [i2c-device.yaml]
+
+properties:
+  dsi-host:
+    type: phandle
+    required: true
+  reset-gpios:
+    type: phandle-array
+    description: Display-board global reset (active low); released before probing the bridge
+
+  enable-gpios:
+    type: phandle-array
+    description: bridge EN pin (active high)
+  backlight-gpios:
+    type: phandle-array
+    description: backlight enable / PWM pin driven high (dimming is a later step)
+  data-lanes:
+    type: int
+    default: 4
+  lvds-24bpp:
+    type: boolean
+  lvds-jeida:
+    type: boolean
+    description: JEIDA (format 1) mapping; default is SPWG/VESA (format 2)
+  pixel-clock-hz:
+    type: int
+    required: true
+  width:
+    type: int
+    required: true
+  height:
+    type: int
+    required: true
+  hfront-porch:
+    type: int
+    required: true
+  hback-porch:
+    type: int
+    required: true
+  hsync-len:
+    type: int
+    required: true
+  vfront-porch:
+    type: int
+    required: true
+  vback-porch:
+    type: int
+    required: true
+  vsync-len:
+    type: int
+    required: true
+  hsync-active-low:
+    type: boolean
+  vsync-active-low:
+    type: boolean
+  de-active-low:
+    type: boolean
