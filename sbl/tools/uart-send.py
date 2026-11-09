@@ -6,6 +6,7 @@ then show the console.
   uart-send.py <port> <file> [<file> ...] [--log FILE] [--console SECONDS]
 
 <port> is a tty device (/dev/ttyUSB0; set to 115200 8N1 raw here) or
+rfc2217://<host>:<port> for an RFC 2217 bridge (needs pyserial),
 tcp:<host>:<port> for a raw TCP serial bridge (the bridge's own line
 settings apply; no RFC 2217). Take the address from the environment, never
 from a file.
@@ -47,7 +48,15 @@ def crc16(data):
 class Port:
     def __init__(self, spec, log):
         self.log = log
-        if spec.startswith('tcp:'):
+        self.ser = None
+        if spec.startswith('rfc2217://'):
+            # an RFC 2217 serial bridge (pyserial); the bridge sets 115200 8N1
+            import serial
+            self.ser = serial.serial_for_url(spec, baudrate=115200, timeout=0)
+            self.s = None
+            self.fd = None
+            self.write = self.ser.write
+        elif spec.startswith('tcp:'):
             _, host, port = spec.split(':')
             self.s = socket.create_connection((host, int(port)), timeout=10)
             self.s.setblocking(False)
@@ -69,6 +78,16 @@ class Port:
             self.write = lambda b: os.write(self.fd, b)
 
     def read(self, timeout):
+        if self.ser is not None:
+            self.ser.timeout = timeout
+            b = self.ser.read(1)
+            if b:
+                self.ser.timeout = 0
+                b += self.ser.read(4096)
+            if b and self.log:
+                self.log.write(b)
+                self.log.flush()
+            return b
         r, _, _ = select.select([self.fd], [], [], timeout)
         if not r:
             return b''
