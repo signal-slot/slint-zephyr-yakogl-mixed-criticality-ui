@@ -1,0 +1,62 @@
+# Verdin AM62P build changes to TI's generated makefile (BSD-3-Clause, as the original).
+# Applied by sbl/build.sh to a copy in the work directory.
+--- a/ti-arm-clang/makefile
++++ b/ti-arm-clang/makefile
+@@ -6,6 +6,12 @@
+ include $(MCU_PLUS_SDK_PATH)/imports.mak
+ include $(MCU_PLUS_SDK_PATH)/devconfig/devconfig.mak
+ 
++# Verdin AM62P (sbl/build.sh): the shared sources, the generated DDR header,
++# extra defines (the DDR probe variant)
++YK_COMMON ?= $(abspath ../../common)
++YK_GEN ?= $(abspath ../../gen)
++YK_DEFINES ?=
++
+ CG_TOOL_ROOT=$(CGT_TI_ARM_CLANG_PATH)
+ 
+ CC=$(CG_TOOL_ROOT)/bin/tiarmclang
+@@ -37,6 +43,9 @@
+ 
+ FILES_common := \
+ 	main.c \
++	verdin_board.c \
++	yk_boot_timeline.c \
++	ddr_probe.c \
+ 	ti_drivers_config.c \
+ 	ti_drivers_open_close.c \
+ 	ti_board_config.c \
+@@ -47,6 +56,7 @@
+ 
+ FILES_PATH_common = \
+ 	.. \
++	$(YK_COMMON) \
+ 	../../.. \
+ 	generated \
+ 
+@@ -54,10 +64,13 @@
+ 	-I${CG_TOOL_ROOT}/include/c \
+ 	-I${MCU_PLUS_SDK_PATH}/source \
+ 	-Igenerated \
++	-I$(YK_COMMON) \
++	-I$(YK_GEN) \
+ 
+ DEFINES_common := \
+ 	-DSOC_AM62PX \
+ 	-DENABLE_SCICLIENT_DIRECT \
++	$(YK_DEFINES) \
+ 	-DR5F_CORE \
+ 
+ CFLAGS_common := \
+@@ -275,12 +288,10 @@
+ 	$(BOOTIMAGE_CERT_GEN_CMD) --swrv $(X509_SW_REV) --sbl-bin $(BOOTIMAGE_PATH)/$(BOOTIMAGE_BIN_NAME) --sysfw-bin $(SYSFW_PATH)/sysfw-hs-fs-enc.bin --sysfw-inner-cert $(SYSFW_PATH)/sysfw-hs-fs-enc-cert.bin --boardcfg-blob $(BOARDCFG_BLOB) --boardcfg-sbldata-blob $(BOARDCFG_SBLDATA_BLOB) --sbl-loadaddr $(SBL_RUN_ADDRESS) --sysfw-loadaddr $(SYSFW_LOAD_ADDR) --bcfg-loadaddr $(BOARDCFG_LOAD_ADDR) --bcfg-sbldata-loadaddr $(BOARDCFG_SBLDATA_LOAD_ADDR) --key $(BOOTIMAGE_CERT_KEY) --rom-image $(BOOTIMAGE_PATH)/$(BOOTIMAGE_NAME_HS_FS) --enable-sbldata $(ENABLE_SBLDATA) --keyversion $(VERSION)
+ 	$(COPY) $(BOOTIMAGE_NAME_HS_FS) $(BOOTIMAGE_PATH)/tiboot3.bin
+ endif
+-	$(COPY) $(BOOTIMAGE_PATH)/$(BOOTIMAGE_NAME) $(SBL_PREBUILT_PATH)/
+ 
+ 	$(RM) $(BOOTIMAGE_TEMP_OUT_FILE)
+ 	@echo  Boot image: am62px:wkup-r5fss0-0:nortos:ti-arm-clang $(BOOTIMAGE_PATH)/$@ Done !!!
+ ifeq ($(DEVICE_TYPE),GP)
+-	$(COPY) $(BOOTIMAGE_PATH)/$(BOOTIMAGE_NAME_HS_FS) $(SBL_PREBUILT_PATH)/
+ 	@echo  Boot image: am62px:wkup-r5fss0-0:nortos:ti-arm-clang $(BOOTIMAGE_PATH)/$(BOOTIMAGE_NAME_HS_FS) Done !!!
+ endif
+ 

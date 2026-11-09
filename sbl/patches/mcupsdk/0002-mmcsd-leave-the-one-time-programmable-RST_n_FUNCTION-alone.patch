@@ -1,0 +1,45 @@
+From: Signal Slot Inc. (yakogl showcase)
+Subject: [PATCH] mmcsd: leave the one-time-programmable RST_n_FUNCTION alone
+
+MMCSD_open() (MMCSD_initEMMC) writes EXT_CSD RST_n_FUNCTION [162] = 1,
+"permanently enabled", whenever it reads 0 ("temporarily disabled", the
+value cards leave the factory with). The field can be written once only;
+after that the card's RST_n input is live for good. A boot loader that is
+tried out from RAM, without the board's owner meaning to change the card,
+would make that change on its first eMMC open.
+
+The write is now done only when the drivers library is built with
+MMCSD_EMMC_RST_N_PERMANENT_ENABLE=1; by default the card keeps its value.
+Nothing else in the driver depends on RST_n.
+
+Against mcupsdk-core-k3 REL.MCUSDK.K3.12.01.00.28 (9b0ac2c914cf), on top
+of 0001. Applied with git apply (CRLF line ends).
+
+diff --git a/source/drivers/mmcsd/v0/mmcsd_v0.c b/source/drivers/mmcsd/v0/mmcsd_v0.c
+--- a/source/drivers/mmcsd/v0/mmcsd_v0.c
++++ b/source/drivers/mmcsd/v0/mmcsd_v0.c
+@@ -110,6 +110,14 @@
+ #define MMCSD_ECSD_RST_N_MASK                     (0xFCU)
+ #define MMCSD_ECSD_RST_N_SHIFT                    (0U)
+ 
++/* EXT_CSD RST_n_FUNCTION [162] can be set only once (0 -> 1 or 2, then
++ * read-only). Upstream writes 1 (permanently enabled) on every MMCSD_open of
++ * a card that reads 0. Here the card's value is left alone unless the
++ * drivers library is built with MMCSD_EMMC_RST_N_PERMANENT_ENABLE=1. */
++#ifndef MMCSD_EMMC_RST_N_PERMANENT_ENABLE
++#define MMCSD_EMMC_RST_N_PERMANENT_ENABLE         (0)
++#endif
++
+ #define MMCSD_ECSD_HS_TIMING_INDEX                (185U)
+ #define MMCSD_ECSD_HS_TIMING_BACKWARD_COMPATIBLE  (0U)
+ #define MMCSD_ECSD_HS_TIMING_HIGH_SPEED           (1U)
+@@ -1548,7 +1556,8 @@
+            obj->tempDataBuf[MMCSD_ECSD_RST_N_INDEX] = MMCSD_ECSD_RST_N_TEMPORARILY_DISABLE;
+         }
+ #endif
+-        if(obj->tempDataBuf[MMCSD_ECSD_RST_N_INDEX] == MMCSD_ECSD_RST_N_TEMPORARILY_DISABLE)
++        if((MMCSD_EMMC_RST_N_PERMANENT_ENABLE != 0) &&
++           (obj->tempDataBuf[MMCSD_ECSD_RST_N_INDEX] == MMCSD_ECSD_RST_N_TEMPORARILY_DISABLE))
+         {
+             switchArg = (MMCSD_ECSD_ACCESS_MODE << 24U) | (MMCSD_ECSD_RST_N_INDEX << 16) | ((MMCSD_ECSD_RST_N_PERMANENTLY_ENABLE) << 8);
+ #if !defined ENABLE_MMCSD_FAULT_INJECTION

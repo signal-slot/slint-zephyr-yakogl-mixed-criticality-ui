@@ -1,0 +1,110 @@
+From: Signal Slot Inc. (yakogl showcase)
+Subject: [PATCH] mmcsd, bootloader: read the boot partition PARTITION_CONFIG enables
+
+The eMMC raw boot media read every image from hardware partition BOOT0
+(bootloader_mmcsd_raw.c), whatever partition the ROM booted from. A board
+that boots from BOOT1 (EXT_CSD PARTITION_CONFIG BOOT_PARTITION_ENABLE = 2)
+then loads its later stages from the other partition.
+
+MMCSD_enablePartitionAccess() takes a new pseudo partition,
+MMCSD_HW_PARTITION_BOOT_ENABLED, resolved from the EXT_CSD it already reads:
+1 = BOOT0, 2 = BOOT1, 7 = user area (as U-Boot's
+default_spl_mmc_emmc_boot_partition maps it), anything else BOOT0, so a
+board that boots from BOOT0 reads exactly what it read before. The eMMC
+raw boot media uses it. The CMD6 SWITCH is skipped when PARTITION_ACCESS
+already selects the partition (one per image read before, as the access
+bits are read from the card each time).
+
+PARTITION_CONFIG's BOOT_PARTITION_ENABLE and BOOT_ACK bits are never
+written; only bits 2:0 (PARTITION_ACCESS) change, as before.
+
+Against mcupsdk-core-k3 REL.MCUSDK.K3.12.01.00.28 (9b0ac2c914cf).
+Applied with git apply (two of the files have CRLF line ends).
+
+diff --git a/source/drivers/bootloader/bootloader_mmcsd_raw.c b/source/drivers/bootloader/bootloader_mmcsd_raw.c
+--- a/source/drivers/bootloader/bootloader_mmcsd_raw.c
++++ b/source/drivers/bootloader/bootloader_mmcsd_raw.c
+@@ -72,7 +72,8 @@
+ 
+     if(status == SystemP_SUCCESS)
+     {
+-        status = MMCSD_enablePartitionAccess(handle, MMCSD_HW_PARTITION_BOOT0);
++        /* the boot partition the ROM booted from (EXT_CSD PARTITION_CONFIG) */
++        status = MMCSD_enablePartitionAccess(handle, MMCSD_HW_PARTITION_BOOT_ENABLED);
+ 
+         if(status != SystemP_SUCCESS)
+         {
+diff --git a/source/drivers/mmcsd/v0/mmcsd.h b/source/drivers/mmcsd/v0/mmcsd.h
+--- a/source/drivers/mmcsd/v0/mmcsd.h
++++ b/source/drivers/mmcsd/v0/mmcsd.h
+@@ -121,6 +121,12 @@
+ #define MMCSD_HW_PARTITION_UDA     (0x0U)
+ #define MMCSD_HW_PARTITION_BOOT0   (0x1U)
+ #define MMCSD_HW_PARTITION_BOOT1   (0x2U)
++/*
++* \brief Pseudo partition for #MMCSD_enablePartitionAccess: the partition that
++* EXT_CSD PARTITION_CONFIG.BOOT_PARTITION_ENABLE (bits 5:3) names, the one the
++* ROM booted from: 1 = BOOT0, 2 = BOOT1, 7 = UDA, any other value = BOOT0.
++*/
++#define MMCSD_HW_PARTITION_BOOT_ENABLED   (0xFFU)
+ 
+ /*
+ * \brief Macros that can be used for selecting command types
+@@ -810,7 +816,10 @@
+  *  \pre    MMCSD controller has been opened using #MMCSD_open()
+  *
+  *  \param  handle         #MMCSD_Handle returned from #MMCSD_open()
+- *  \param  partitionNum   Partition to be given access to.
++ *  \param  partitionNum   Partition to be given access to, or
++ *                         #MMCSD_HW_PARTITION_BOOT_ENABLED for the partition
++ *                         enabled for boot. No CMD6 is sent when access is
++ *                         already set to that partition.
+  *
+  *  \return #SystemP_SUCCESS on successful operation; else error on failure
+  *
+diff --git a/source/drivers/mmcsd/v0/mmcsd_v0.c b/source/drivers/mmcsd/v0/mmcsd_v0.c
+--- a/source/drivers/mmcsd/v0/mmcsd_v0.c
++++ b/source/drivers/mmcsd/v0/mmcsd_v0.c
+@@ -988,6 +988,27 @@
+             /* Get the current partition config value */
+             uint8_t partitionConfig = obj->tempDataBuf[MMCSD_ECSD_PARTITION_CONFIG_INDEX];
+ 
++            if(partitionNum == MMCSD_HW_PARTITION_BOOT_ENABLED)
++            {
++                /* BOOT_PARTITION_ENABLE, bits [5:3]: 1 = boot0, 2 = boot1,
++                 * 7 = user area (JEDEC JESD84 PARTITION_CONFIG; the same
++                 * mapping as U-Boot's default_spl_mmc_emmc_boot_partition) */
++                uint8_t bootEnable = (uint8_t)((partitionConfig >> 3U) & 0x07U);
++
++                if(bootEnable == 2U)
++                {
++                    partitionNum = MMCSD_HW_PARTITION_BOOT1;
++                }
++                else if(bootEnable == 7U)
++                {
++                    partitionNum = MMCSD_HW_PARTITION_UDA;
++                }
++                else
++                {
++                    partitionNum = MMCSD_HW_PARTITION_BOOT0;
++                }
++            }
++
+             /* Enable access to the partition */
+             if(partitionNum <= 2U)
+             {
+@@ -996,8 +1017,12 @@
+ 
+                 uint32_t arg = (uint32_t)((MMCSD_ECSD_ACCESS_MODE << 24U) | (MMCSD_ECSD_PARTITION_CONFIG_INDEX << 16U) | (partitionAccess << 8U));
+ 
+-                /* Configure the ECSD register using CMD6 */
+-                status = MMCSD_sendSwitchCmd(handle, arg);
++                /* Configure the ECSD register using CMD6, unless access is
++                 * already set to this partition */
++                if(partitionAccess != partitionConfig)
++                {
++                    status = MMCSD_sendSwitchCmd(handle, arg);
++                }
+             }
+             else
+             {

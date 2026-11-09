@@ -1,0 +1,94 @@
+# Verdin AM62P build changes to TI's generated makefile (BSD-3-Clause, as the original).
+# Applied by sbl/build.sh to a copy in the work directory. Also drops TI's board
+# library (needs the ethernet-rtos-drivers sub-repository; nothing here uses it).
+--- a/ti-arm-clang/makefile
++++ b/ti-arm-clang/makefile
+@@ -6,6 +6,12 @@
+ include $(MCU_PLUS_SDK_PATH)/imports.mak
+ include $(MCU_PLUS_SDK_PATH)/devconfig/devconfig.mak
+ 
++# Verdin AM62P (sbl/build.sh): the shared sources, the generated DDR header,
++# extra defines (the DDR probe variant)
++YK_COMMON ?= $(abspath ../../common)
++YK_GEN ?= $(abspath ../../gen)
++YK_DEFINES ?=
++
+ CG_TOOL_ROOT=$(CGT_TI_ARM_CLANG_PATH)
+ 
+ CC=$(CG_TOOL_ROOT)/bin/tiarmclang
+@@ -37,6 +43,8 @@
+ 
+ FILES_common := \
+ 	main.c \
++	verdin_board.c \
++	yk_boot_timeline.c \
+ 	ti_drivers_config.c \
+ 	ti_drivers_open_close.c \
+ 	ti_board_config.c \
+@@ -47,6 +55,7 @@
+ 
+ FILES_PATH_common = \
+ 	.. \
++	$(YK_COMMON) \
+ 	../../.. \
+ 	generated \
+ 
+@@ -54,10 +63,13 @@
+ 	-I${CG_TOOL_ROOT}/include/c \
+ 	-I${MCU_PLUS_SDK_PATH}/source \
+ 	-Igenerated \
++	-I$(YK_COMMON) \
++	-I$(YK_GEN) \
+ 
+ DEFINES_common := \
+ 	-DSOC_AM62PX \
+ 	-DENABLE_SCICLIENT_DIRECT \
++	$(YK_DEFINES) \
+ 
+ CFLAGS_common := \
+ 	-mcpu=cortex-r5 \
+@@ -94,7 +106,6 @@
+ LIBS_PATH_common = \
+ 	-Wl,-i${MCU_PLUS_SDK_PATH}/source/kernel/nortos/lib \
+ 	-Wl,-i${MCU_PLUS_SDK_PATH}/source/drivers/lib \
+-	-Wl,-i${MCU_PLUS_SDK_PATH}/source/board/lib \
+ 	-Wl,-i${MCU_PLUS_SDK_PATH}/source/drivers/device_manager/sciclient_direct/sbl/lib \
+ 	-Wl,-i${MCU_PLUS_SDK_PATH}/source/drivers/device_manager/rm_pm_hal/sbl/lib \
+ 	-Wl,-i${CG_TOOL_ROOT}/lib \
+@@ -102,7 +113,6 @@
+ LIBS_common = \
+ 	-lnortos.am62px.r5f.ti-arm-clang.${ConfigName}.lib \
+ 	-ldrivers.am62px.wkup-r5f.ti-arm-clang.${ConfigName}.lib \
+-	-lboard.am62px.r5f.ti-arm-clang.${ConfigName}.lib \
+ 	-lsciclient_direct_sbl.am62px.wkup-r5f.ti-arm-clang.${ConfigName}.lib \
+ 	-lrm_pm_hal_sbl.am62px.wkup-r5f.ti-arm-clang.${ConfigName}.lib \
+ 	-llibc.a \
+@@ -118,7 +128,6 @@
+ LIBS_NAME = \
+ 	nortos.am62px.r5f.ti-arm-clang.${ConfigName}.lib \
+ 	drivers.am62px.wkup-r5f.ti-arm-clang.${ConfigName}.lib \
+-	board.am62px.r5f.ti-arm-clang.${ConfigName}.lib \
+ 	sciclient_direct_sbl.am62px.wkup-r5f.ti-arm-clang.${ConfigName}.lib \
+ 	rm_pm_hal_sbl.am62px.wkup-r5f.ti-arm-clang.${ConfigName}.lib \
+ 	libc.a \
+@@ -127,7 +136,6 @@
+ LIBS_PATH_NAME = \
+ 	${MCU_PLUS_SDK_PATH}/source/kernel/nortos/lib \
+ 	${MCU_PLUS_SDK_PATH}/source/drivers/lib \
+-	${MCU_PLUS_SDK_PATH}/source/board/lib \
+ 	${MCU_PLUS_SDK_PATH}/source/drivers/device_manager/sciclient_direct/sbl/lib \
+ 	${MCU_PLUS_SDK_PATH}/source/drivers/device_manager/rm_pm_hal/sbl/lib \
+ 	${CG_TOOL_ROOT}/lib \
+@@ -274,12 +282,10 @@
+ 	$(BOOTIMAGE_CERT_GEN_CMD) --swrv $(X509_SW_REV) --sbl-bin $(BOOTIMAGE_PATH)/$(BOOTIMAGE_BIN_NAME) --sysfw-bin $(SYSFW_PATH)/sysfw-hs-fs-enc.bin --sysfw-inner-cert $(SYSFW_PATH)/sysfw-hs-fs-enc-cert.bin --boardcfg-blob $(BOARDCFG_BLOB) --boardcfg-sbldata-blob $(BOARDCFG_SBLDATA_BLOB) --sbl-loadaddr $(SBL_RUN_ADDRESS) --sysfw-loadaddr $(SYSFW_LOAD_ADDR) --bcfg-loadaddr $(BOARDCFG_LOAD_ADDR) --bcfg-sbldata-loadaddr $(BOARDCFG_SBLDATA_LOAD_ADDR) --key $(BOOTIMAGE_CERT_KEY) --rom-image $(BOOTIMAGE_PATH)/$(BOOTIMAGE_NAME_HS_FS) --enable-sbldata $(ENABLE_SBLDATA) --keyversion $(VERSION)
+ 	$(COPY) $(BOOTIMAGE_NAME_HS_FS) $(BOOTIMAGE_PATH)/tiboot3.bin
+ endif
+-	$(COPY) $(BOOTIMAGE_PATH)/$(BOOTIMAGE_NAME) $(SBL_PREBUILT_PATH)/
+ 
+ 	$(RM) $(BOOTIMAGE_TEMP_OUT_FILE)
+ 	@echo  Boot image: am62px:wkup-r5fss0-0:nortos:ti-arm-clang $(BOOTIMAGE_PATH)/$@ Done !!!
+ ifeq ($(DEVICE_TYPE),GP)
+-	$(COPY) $(BOOTIMAGE_PATH)/$(BOOTIMAGE_NAME_HS_FS) $(SBL_PREBUILT_PATH)/
+ 	@echo  Boot image: am62px:wkup-r5fss0-0:nortos:ti-arm-clang $(BOOTIMAGE_PATH)/$(BOOTIMAGE_NAME_HS_FS) Done !!!
+ endif
+ 

@@ -11,6 +11,13 @@ Third-party components:
   rasterised from Noto Sans, Copyright 2022 The Noto Project Authors
   (https://github.com/notofonts/latin-greek-cyrillic), SIL Open Font
   License 1.1 (LICENSES/OFL-1.1.txt)
+- sbl/verdin-am62p/{stage1,stage2,uart}/ (main.c, sbl_emmc_linux_stage2.c,
+  example.syscfg, makefile.patch): derived from TI's MCU+ SDK for AM62Px
+  12.01.00.28 SBL examples, Copyright Texas Instruments Incorporated,
+  BSD-3-Clause (LICENSES/BSD-3-Clause.txt); sbl/patches/mcupsdk/ change TI's
+  BSD-3-Clause sources. The SDK itself, its TIFS firmware and DM sources
+  ("TI Text File" licence) and Toradex's TF-A/OP-TEE binaries are not in
+  this repository: sbl/fetch.sh downloads them (sbl/deps.lock)
 - platform/fw_imx8mp/dts/mcui-imx8mp_hmp_overlay.dts: derived from
   Toradex's verdin-imx8mp_hmp_overlay, GPL-2.0-only OR MIT
 

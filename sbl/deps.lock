@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Everything sbl/fetch.sh downloads, pinned by commit or SHA-256. Nothing
+# listed here is in this repository: TI's TIFS and DM sources are under the
+# "TI Text File" licence (the TIFS licence section also carries a third-party
+# INSIDE Secure notice), Toradex's TF-A and OP-TEE binaries are Toradex's
+# build; they are fetched from their public sources and checked here.
+# Sourced by sbl/fetch.sh and sbl/build.sh (plain KEY=VALUE, no code).
+
+# --- TI MCU+ SDK for AM62Px 12.01.00.28, git form ------------------------------
+# github.com/TexasInstruments/mcupsdk-core-k3 tag REL.MCUSDK.K3.12.01.00.28
+# (annotated tag object 0829327ed781..., commit below). The release manifest
+# (mcupsdk-manifests releases/12_01_00/am62px/mcusdk.yml) names the core as
+# ...00.29, a tag the core repository does not have (git ls-remote,
+# 2026-11-10); the sub-repository tags below are the manifest's.
+MCUSDK_URL=https://github.com/TexasInstruments/mcupsdk-core-k3.git
+MCUSDK_TAG=REL.MCUSDK.K3.12.01.00.28
+MCUSDK_COMMIT=9b0ac2c914cf85fb74ed640673dca7b3f14a1b19
+
+# sub-repositories: <path in the SDK>|<url>|<tag>|<commit>
+MCUSDK_SUB_1='source/kernel/freertos/FreeRTOS-Kernel|https://github.com/TexasInstruments/mcupsdk-FreeRTOS-Kernel.git|V11.1.0|dbf70559b27d39c1fdb68dfb9a32140b6a6777a0'
+MCUSDK_SUB_2='source/kernel/freertos/FreeRTOS-POSIX|https://github.com/TexasInstruments/mcupsdk-FreeRTOS-Posix.git|MCUSDK_V1.0.0_MAIN|8bd58ae1e0bdbf9a28d010514ca792ca44845246'
+MCUSDK_SUB_3='source/drivers/device_manager/rm_pm_hal/rm_pm_hal_src|https://github.com/TexasInstruments/mcupsdk-rm-pm-hal.git|v12.01.01|2eec691e1f90d7f67547846300a96f60d4a5c658'
+MCUSDK_SUB_4='source/board/pmic/pmic_lld|https://github.com/TexasInstruments/ti-pmic-lld.git|REL.PMIC.TPS6522X.00.10.01|1d42beee60a30a4c4bf3d1b1117e4f9dfa808fff'
+MCUSDK_SUB_5='source/drivers/ospi/v0/ospi_tuning|https://github.com/TexasInstruments/proc-ospi-tuning.git|MCUSDK_V2.0.0_MAIN|e3a503668f04b7e961d13d3f707898969bfd14df'
+
+# Files inside the pinned SDK that go into the boot images, checked once more
+# after the checkout (the commit already fixes them): TIFS 12.01.02 for HS-FS
+# and its inner certificate, the default board configuration blobs.
+SDK_FILE_1='source/drivers/sciclient/soc/am62px/sysfw-hs-fs-enc.bin|b924be67d71fcaaf42cc7143fffbd5194395437e00bdace52a328af8894af349'
+SDK_FILE_2='source/drivers/sciclient/soc/am62px/sysfw-hs-fs-enc-cert.bin|be977f48cb2d226fdee5053e639981cabce5abcf086147b5ea55b4ee9449e689'
+SDK_FILE_3='source/drivers/ddr/v1/soc/am62px/board_ddrReginit.h|52413d0b82b037699ff7164d552d0803a7f68cfc3968c047c0ddf6ba0fbc45b8'
+
+# --- TI toolchains (SDK imports.mak: CGT_ARMLLVM_VERSION, SYSCONFIG_VERSION/BUILD)
+TICLANG_URL=https://dr-download.ti.com/software-development/ide-configuration-compiler-or-debugger/MD-ayxs93eZNN/4.0.5.LTS/ti_cgt_armllvm_4.0.5.LTS_linux-x64_installer.bin
+TICLANG_SHA256=4aa30c21d09855b8951cdaa3232a7536e247c085798794a99fdfc79297bab7b5
+TICLANG_DIR=ti-cgt-armllvm_4.0.5.LTS
+SYSCONFIG_URL=https://software-dl.ti.com/ccs/esd/sysconfig/sysconfig-1.26.2_4477-setup.run
+SYSCONFIG_SHA256=9a142af1eabc16dff5105d114163fc2d9cdfb0b213b5139d42f9a80285577e4f
+SYSCONFIG_DIR=sysconfig_1.26.2
+
+# --- Toradex: the Verdin AM62P LPDDR4 configuration ---------------------------
+# u-boot-toradex.git branch toradex_ti-u-boot-2024.04; only this file is read
+# (sbl/tools/dtsi2reginit.py turns it into the SBL's board_ddrReginit.h).
+UBOOT_TDX_URL=https://git.toradex.com/u-boot-toradex.git
+UBOOT_TDX_COMMIT=3eafd228d8e0c958a7aa166bb171b57db5fe43cd
+UBOOT_TDX_DDR_DTSI=arch/arm/dts/k3-am62p5-verdin-lpddr4-1600.dtsi
+UBOOT_TDX_DDR_DTSI_SHA256=d5f3964d326c6affa264ada6d11cad307caa76895eabd05b8e433721da31cbf3
+
+# --- Toradex: TF-A (BL31) and OP-TEE (BL32) for the A53 ------------------------
+# Torizon OS 7.6.1+build.38 for the Verdin AM62P (2026-05-13), the release the
+# board runs (yakogl docs/notes/am62p-direct-boot.md). tispl.bin is the FIT the
+# board's eMMC boot0 holds; its atf and tee images, stripped of their TI x509
+# prefix, are byte-identical to the bl31.bin and bl32.bin published next to it
+# (both SHA-256 values below are Artifactory's).
+TDX_OEDEPLOY=https://artifacts.toradex.com/artifactory/torizoncore-oe-prod-frankfurt/scarthgap-7.x.y/release/38/verdin-am62p/torizon/torizon-docker/oedeploy
+TDX_TISPL_SHA256=8af94cd0aabd3baed0e77295c1bf8a7ab79d0293e77e9acd7c3550ae1385c2f3
+TDX_BL31_SHA256=cf4b68c9095f2ca9ce2e6fb7dc51bfdd4446e4cf5a4c5f8a25ae1539e3cdfdbe
+TDX_BL32_SHA256=934ed18fe39bb2f1281334e8f654262796da2a15fad1db61a950a00468c4b152
+# Toradex's original first stage, only for the USB recovery procedure (B1/B2
+# fall-back); not part of any image built here.
+TDX_TIBOOT3_SHA256=71117f3960aaf1a8a100009d2c0d81917aa95aa6596403ac1562b5d8b80db1ee
