@@ -6,7 +6,10 @@ and sbl_uart_linux main.c: a report with 'C' characters in it, then per file
 receive / "load" (a delay) / send the 4-byte status, then EOFT. Runs over a
 pty; no hardware.
 
-  test_uart_send.py   (exit 0 = every file arrived byte for byte, SUCC each)
+  test_uart_send.py             (exit 0 = every file arrived byte for byte, SUCC each)
+  test_uart_send.py --rfc2217   the same through an RFC 2217 server (pyserial's
+                                PortManager) on 127.0.0.1, as the board's serial
+                                bridge presents the console; needs pyserial
 """
 import os
 import select
@@ -135,6 +138,53 @@ class Board:
                 return ln
 
 
+def rfc2217_server(tty_path):
+    """A one-client RFC 2217 server on the pty's slave (pyserial's PortManager does
+    the telnet COM-PORT negotiation, as a serial bridge does). Returns the port."""
+    import socket
+    import serial
+    import serial.rfc2217
+    class PtySerial(serial.Serial):
+        # a pty has no modem lines (TIOCMGET is ENOTTY); PortManager reports them
+        cts = dsr = ri = cd = property(lambda self: False)
+        # nor can RTS, DTR or a break be driven on it (TIOCMBIS is ENOTTY)
+        rts = dtr = break_condition = property(lambda self: False, lambda self, v: None)
+
+    ser = PtySerial(tty_path, 115200, timeout=0.05)
+    ls = socket.socket()
+    ls.bind(('127.0.0.1', 0))
+    ls.listen(1)
+
+    def serve():
+        conn, _ = ls.accept()
+        conn.settimeout(0.05)
+
+        class Side:
+            def write(self, data):  # PortManager's telnet replies
+                conn.sendall(data)
+        pm = serial.rfc2217.PortManager(ser, Side())
+
+        def to_board():
+            while True:
+                try:
+                    d = conn.recv(4096)
+                except socket.timeout:
+                    continue
+                if not d:
+                    return
+                ser.write(b''.join(pm.filter(d)))
+        threading.Thread(target=to_board, daemon=True).start()
+        while True:
+            d = ser.read(ser.in_waiting or 1)
+            if d:
+                try:
+                    conn.sendall(b''.join(pm.escape(d)))
+                except OSError:
+                    return
+    threading.Thread(target=serve, daemon=True).start()
+    return ls.getsockname()[1]
+
+
 def main():
     files = [os.urandom(n) for n in (1359362, 240074, 3000)]
     m, s = os.openpty()
@@ -157,13 +207,17 @@ def main():
 
     t = threading.Thread(target=board, daemon=True)
     t.start()
+    port_spec, argv0 = os.ttyname(s), [sys.executable, '-I']
+    if '--rfc2217' in sys.argv:
+        port_spec = f'rfc2217://127.0.0.1:{rfc2217_server(os.ttyname(s))}'
+        argv0 = [sys.executable]  # the sender imports pyserial from PYTHONPATH
     with tempfile.TemporaryDirectory() as d:
         paths = []
         for i, f in enumerate(files):
             p = os.path.join(d, f'f{i}')
             open(p, 'wb').write(f)
             paths.append(p)
-        r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'uart-send.py'), os.ttyname(s), *paths,
+        r = subprocess.run([*argv0, os.path.join(HERE, 'uart-send.py'), port_spec, *paths,
                             '--console', '3'], capture_output=True, text=True, timeout=1200)
     t.join(5)
     print(r.stdout[-1500:])

@@ -52,7 +52,11 @@ class Port:
         if spec.startswith('rfc2217://'):
             # an RFC 2217 serial bridge (pyserial); the bridge sets 115200 8N1
             import serial
-            self.ser = serial.serial_for_url(spec, baudrate=115200, timeout=0)
+            # The timeout is fixed at open: pyserial's RFC 2217 port renegotiates
+            # the line parameters with the bridge on every timeout change, and
+            # the ESP32 bridge did not answer one in time (a send aborted at
+            # 457 KiB, 2026-11-10). read() loops on this short timeout instead.
+            self.ser = serial.serial_for_url(spec, baudrate=115200, timeout=0.05)
             self.s = None
             self.fd = None
             self.write = self.ser.write
@@ -79,11 +83,16 @@ class Port:
 
     def read(self, timeout):
         if self.ser is not None:
-            self.ser.timeout = timeout
-            b = self.ser.read(1)
+            end = time.monotonic() + timeout
+            b = b''
+            while True:
+                b = self.ser.read(1)
+                if b or time.monotonic() >= end:
+                    break
             if b:
-                self.ser.timeout = 0
-                b += self.ser.read(4096)
+                n = self.ser.in_waiting
+                if n:
+                    b += self.ser.read(n)
             if b and self.log:
                 self.log.write(b)
                 self.log.flush()
