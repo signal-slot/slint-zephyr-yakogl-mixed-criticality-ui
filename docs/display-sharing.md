@@ -132,6 +132,48 @@ Supervisor はアプリごとに自分専有の front バッファを持ち、�
 （`front_busy` で計数）。安全層は R5F 自身の DSS プレーンなので、コンポジタは受け取った RGB565 フレームを
 そのまま 1 回コピーで出す（画素ごとの合成は不要）。アプリが居ない間は黒で埋める。
 
+### 安全層とアプリ面の切り替え（中間の絵を出さない、2026-11-12）
+
+電源投入時、R5F の絵が出たあと一度ちらつき、リッチ UI が合成されるまで安全層の要素だけが黒地に出ていた
+（2026-11-11、SBL 経由の起動）。原因は切り替えの条件にあった。
+
+- 以前の条件: Supervisor が「アプリが RUNNING」と知らせた時点で安全層を透明にしていた
+  （`plat_rich_ui_alive()`）。リッチ UI の最初のフレームはその約 1 秒後に来る。その間アプリ面は無効で、
+  透明な安全層の下は DSS の既定色（黒）だった。
+- 逆方向も同じ形だった。`app_alive = 0` のフレームでアプリ面を即座に無効にし、安全層が不透明に描き直される
+  のは次の描画（最大 33 ms 後 + 描画時間 + vsync）だった。アプリの fault のたびに数フレーム黒が見えた。
+
+今の規則（`platform/fw/src/display_hw.c`、`drivers/display/display_am62p_dss.c`）:
+
+- 安全層を透明にするのは、(1) Supervisor がアプリを RUNNING と報告し、(2) 最新の `CLUSTER_IPC_FRAME` が
+  生きたフレームで、(3) DSS がアプリ面の有効化を vsync でラッチした
+  （`am62p_dss_app_plane_on_screen()`）あと。最初のフレームは不透明な安全層の下で有効になるので、
+  ラッチ前後で画面は変わらない。
+- アプリ面を無効にするのは、不透明な安全層のフリップがラッチされたあと（`front_opaque`）。
+- A53 のハートビートが途絶えたら、次の生きたフレームが来るまでアプリ面の絵は使わない。
+- 切り替えが必要になったら 30 Hz の描画周期を待たずに次の 10 ms tick で描く
+  （`fw_display_transition_due()`）。
+
+Supervisor 側は、リッチ UI の 1 フレーム目（GPU が描き終えたもの）をそのまま R5F に渡す
+（`supervisor/core/rich_ui.c`）。以前は 1 フレーム目を捨てて描き直しており、3 vsync 遅れていた。
+
+#### 起動時刻の記録（1 回の起動で両コンソールに出る）
+
+- SBL stage2（A53 のコンソール）: `[YKTL] s1in 0 sini ... mcur N` と
+  `[YKTL] us since stage1 entry = GTC us + N`。stage1 の先頭からの µs と、GTC との差。
+- Supervisor（A53 のコンソール、最初のフレームが R5F の面に載ったあと 1 回）:
+  `[YKTL] a53 us of the system counter ...: entry kernel main app`、
+  `[YKTL] a53 rich UI: thread egl built rendered gpu sent vsync shown`、
+  `[YKTL] a53 shaders: N compiled on the board, M taken from the precompiled table`。
+  値は GTC の µs（A53 の generic timer は GTC を数える）。SBL の行の N を足すと stage1 先頭からの時刻になる。
+- R5F（R5F のコンソール、安全層が透明になったあと 1 回）:
+  `[YKTL] r5f uptime ms: display up, safety layer on the panel, first A53 frame latched, layer transparent over it`。
+  R5F の uptime（SBL が R5F を放した時点が 0）。`first A53 frame latched` は Supervisor の `shown` と同じ
+  ラッチなので、`shown` − `first A53 frame latched` が R5F の 0 点の GTC 時刻になる。
+- R5F は起動 200 ms 後に、DM が断った TISCI 要求を 1 行で出す
+  （`tisci_poll: N request(s) refused (NACK), msg dev [arg arg]: ...`）。以前は 1 件ごとに即座に 1 行出しており、
+  パネルの立ち上げ中に 5 行（約 27 ms）かかっていた。
+
 ### 解決済み: 実機でのアプリ再ロード（2026-09-06）
 
 **症状**: アプリの stop→start やフォールト再起動で、再ロードしたアプリの `.text` を EL0 実行しようとして

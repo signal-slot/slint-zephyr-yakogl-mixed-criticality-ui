@@ -7,6 +7,18 @@
  * with alpha 0 where the layer is transparent.  The A53 hands finished
  * frames over by physical address; they are shown on the plane below the
  * safety layer only while the Supervisor reports the app alive.
+ *
+ * Which of the two pictures the panel shows is decided here, and the change
+ * never passes through a picture that is neither:
+ *   - no application picture: the layer is opaque (its own background and
+ *     dial frames) and hides the application plane, whatever that holds;
+ *   - application picture: the layer is transparent outside its elements.
+ * The layer turns transparent only after the DSS has latched the plane with a
+ * frame of a running application on it (not when the Supervisor says the
+ * application runs: its first frame is a second away then, and the panel
+ * showed the layer's elements on black for that second, power-on boot
+ * 2026-11-11).  The plane is switched off only after the opaque layer has
+ * been latched over it.
  */
 
 #include "fw.h"
@@ -28,6 +40,16 @@ static uint32_t frames;
 static uint32_t render_cycles_last, convert_cycles_last;
 static struct cluster_frame last_frame;
 static bool last_alive_rendered;
+/* The application plane.  Written by the link's RX thread (a frame arrived)
+ * and by the main thread (the plane goes off); the RX thread is cooperative
+ * and above main, so main takes the scheduler lock for its part.
+ */
+static volatile bool app_frame_live; /* the newest FRAME carries a running application's picture */
+static bool plane_on;                /* the plane is enabled, or its enable is on the way */
+/* The safety layer on the panel: does the latched buffer cover the plane? */
+static bool flipped_opaque, front_opaque;
+static uint32_t t_init_ms, t_transparent_ms;
+static bool timeline_printed;
 static K_SEM_DEFINE(vsync_sem, 0, 1);
 static uint32_t vsync_count;
 
@@ -70,7 +92,42 @@ int fw_display_init(void)
 	}
 	(void)am62p_dss_safety_premultiplied(dss, true);
 	am62p_dss_set_vsync_callback(dss, dss_vsync_cb, NULL);
+	t_init_ms = k_uptime_get_32();
 	return am62p_dss_output_enable(dss, true);
+}
+
+/* The picture the layer is drawn for: the application's only when the
+ * Supervisor reports it running, its newest frame is a live one and the DSS
+ * shows the plane.
+ */
+static bool app_picture_shown(const struct plat *p)
+{
+	return plat_rich_ui_alive(p) && app_frame_live && am62p_dss_app_plane_on_screen(dss);
+}
+
+bool fw_display_transition_due(const struct plat *p)
+{
+	return layer != NULL && app_picture_shown(p) != last_alive_rendered;
+}
+
+/* The start-up timeline of this core, once, when the application's first
+ * picture is on the panel under the transparent layer: milliseconds of this
+ * core's uptime (its clock starts when the SBL releases it).  The A53 prints
+ * the system counter at which it heard of the same latch, which places these
+ * on the power-on timeline (docs/display-sharing.md).
+ */
+void fw_display_report(void)
+{
+	struct am62p_dss_stats st;
+
+	if (timeline_printed || t_transparent_ms == 0U) {
+		return;
+	}
+	timeline_printed = true;
+	am62p_dss_get_stats(dss, &st);
+	printk("[YKTL] r5f uptime ms: display up %u, safety layer on the panel %u, "
+	       "first A53 frame latched %u, layer transparent over it %u\n",
+	       t_init_ms, st.first_safety_latch_ms, st.first_app_latch_ms, t_transparent_ms);
 }
 
 static uint32_t render_deferred;
@@ -96,12 +153,35 @@ int fw_display_render(struct plat *p)
 		render_deferred++;
 		return -EBUSY;
 	}
-	/* Redraw only when the content can have changed: a new platform snapshot
-	 * (10 Hz), the indicator blink phase, or the rich-UI alive state (which
-	 * also switches between band-only and full-screen layouts).  While the app
-	 * is down the card animates, so keep redrawing then.
+	/* the last flip is on the panel */
+	front_opaque = flipped_opaque;
+	if (!front_opaque && last_alive_rendered && t_transparent_ms == 0U) {
+		t_transparent_ms = k_uptime_get_32();
+	}
+	/* An A53 that stopped answering shows nothing again before it sends a
+	 * new frame: what its plane points at is not a picture any more.
 	 */
-	bool alive = plat_rich_ui_alive(p);
+	if (!p->a53_alive) {
+		app_frame_live = false;
+	}
+	/* The plane goes off once the opaque layer covers it: switched off with
+	 * the frame that says so, the panel showed black behind a layer that was
+	 * still transparent until its next repaint.
+	 */
+	if (plane_on && front_opaque && !app_frame_live) {
+		k_sched_lock();
+		if (!app_frame_live) {
+			(void)am62p_dss_enable_app_plane(dss, false);
+			plane_on = false;
+		}
+		k_sched_unlock();
+	}
+	/* Redraw only when the content can have changed: a new platform snapshot
+	 * (10 Hz), the indicator blink phase, or whether the application's
+	 * picture is shown (which also switches between band-only and full-screen
+	 * layouts).  While it is not the card animates, so keep redrawing then.
+	 */
+	bool alive = app_picture_shown(p);
 	bool changed = p->snap.gen != last_gen || p->indicator_phase != last_phase ||
 		       alive != last_alive_rendered;
 
@@ -135,6 +215,7 @@ int fw_display_render(struct plat *p)
 
 	sys_cache_data_flush_range(back, layer_h * layer_stride);
 	(void)am62p_dss_safety_flip(dss);
+	flipped_opaque = !alive;
 	render_cycles_last = t1 - t0;
 	convert_cycles_last = k_cycle_get_32() - t1;
 	frames++;
@@ -151,14 +232,10 @@ void fw_display_on_frame(const struct cluster_frame *f)
 	if (layer == NULL) {
 		return;
 	}
-	static bool plane_on;
-
 	last_frame = *f;
 	if (!f->app_alive || f->pa == 0) {
-		if (plane_on) {
-			(void)am62p_dss_enable_app_plane(dss, false);
-			plane_on = false;
-		}
+		/* fw_display_render() paints the layer opaque, then turns the plane off */
+		app_frame_live = false;
 		return;
 	}
 	struct am62p_dss_plane_cfg cfg = {
@@ -166,13 +243,19 @@ void fw_display_on_frame(const struct cluster_frame *f)
 		.stride_bytes = f->stride_bytes, .format = f->format, .seq = f->seq,
 	};
 
+	if (am62p_dss_set_app_buffer(dss, &cfg) != 0) {
+		return;
+	}
 	/* One GO per frame: set_app_buffer commits the new address; enabling the
-	 * plane again would issue a second GO and stall a whole vsync.
+	 * plane again would issue a second GO and stall a whole vsync.  The first
+	 * frame comes on under the opaque layer; fw_display_render() opens the
+	 * layer when the DSS reports the plane latched.
 	 */
-	if (am62p_dss_set_app_buffer(dss, &cfg) == 0 && !plane_on) {
+	if (!plane_on) {
 		(void)am62p_dss_enable_app_plane(dss, true);
 		plane_on = true;
 	}
+	app_frame_live = true;
 }
 
 void fw_display_stats(uint32_t *safety_frames, struct am62p_dss_stats *dss_stats,

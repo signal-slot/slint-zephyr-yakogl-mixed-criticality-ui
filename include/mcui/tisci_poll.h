@@ -32,5 +32,11 @@ int mcui_tisci_clock_set_freq(const struct device *dev, uint32_t dev_id, uint8_t
 				uint64_t min_hz, uint64_t target_hz, uint64_t max_hz);
 int mcui_tisci_clock_get_freq(const struct device *dev, uint32_t dev_id, uint8_t clk_id,
 				uint64_t *hz);
+/* The polling client only (drivers/firmware/tisci_poll.c): print the requests
+ * the firmware refused since the last call, in one line, and forget them. A
+ * refusal is returned to its caller as -EACCES at once; only its console line
+ * waits for this call.
+ */
+void mcui_tisci_report_refusals(void);
 
 #endif

@@ -12,6 +12,9 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/drivers/watchdog.h>
 #include <mcui/platform_core.h>
+#if defined(CONFIG_MCUI_TISCI_POLL)
+#include <mcui/tisci_poll.h>
+#endif
 
 LOG_MODULE_REGISTER(mcui_fw, CONFIG_MCUI_FW_LOG_LEVEL);
 
@@ -132,7 +135,7 @@ int main(void)
 			fw_link_send_snapshot(&plat.snap);
 		}
 #if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
-		if ((int64_t)now >= next_render) {
+		if ((int64_t)now >= next_render || fw_display_transition_due(&plat)) {
 			/* -EBUSY: the back buffer is still on screen; retry next tick */
 			if (fw_display_render(&plat) != -EBUSY) {
 				next_render = (int64_t)now + 1000 / 30;
@@ -141,6 +144,17 @@ int main(void)
 #endif
 		fw_plat_unlock();
 
+#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+		fw_display_report();
+#endif
+#if defined(CONFIG_MCUI_TISCI_POLL)
+		/* What the device manager refused during the display bring-up, in
+		 * one line, once the first pictures are out (tick 20, 200 ms).
+		 */
+		if (ticks == 20) {
+			mcui_tisci_report_refusals();
+		}
+#endif
 #if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
 		/* The touch controller sits on the panel, so it is polled only where
 		 * the panel is driven; display_hw.c is the only definition of

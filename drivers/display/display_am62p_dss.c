@@ -129,6 +129,8 @@ struct dss_data {
 	uint32_t app_seq_pending; /* seq committed to the shadow registers */
 	uint32_t app_seq_shown;   /* seq the plane is scanning out (latched at a vsync) */
 	bool app_commit_pending;
+	bool app_enable_pending;  /* the plane's enable bits written, not yet latched */
+	bool app_on_screen;       /* the latched state: the plane is enabled on the panel */
 	bool safety_flip_pending; /* BA written, not yet latched at a vsync */
 };
 
@@ -306,6 +308,17 @@ static void dss_isr(const struct device *dev)
 					data->app_seq_shown = data->app_seq_pending;
 					data->app_commit_pending = false;
 				}
+				if (data->app_enable_pending) {
+					data->app_on_screen = data->app_enabled;
+					data->app_enable_pending = false;
+					if (data->app_on_screen && data->stats.first_app_latch_ms == 0U) {
+						data->stats.first_app_latch_ms = k_uptime_get_32();
+					}
+				}
+				if (data->safety_flip_pending &&
+				    data->stats.first_safety_latch_ms == 0U) {
+					data->stats.first_safety_latch_ms = k_uptime_get_32();
+				}
 				/* the safety back buffer is off screen again */
 				data->safety_flip_pending = false;
 			}
@@ -384,11 +397,33 @@ int am62p_dss_enable_app_plane(const struct device *dev, bool enable)
 	if (enable && data->app.pa == 0) {
 		return -ENODATA;
 	}
-	plane_enable(dev, PLANE_VID, enable);
-	ovr_set_layer(dev, 0, PLANE_VID, enable);
-	data->app_enabled = enable;
+	/* As set_app_buffer: if a vsync went by while the two enable bits were
+	 * written, the latch may have taken one of them, so write once more.
+	 * app_on_screen follows the latch (the vsync ISR), never the request:
+	 * it is what tells the safety layer that a picture is under it.
+	 */
+	for (int attempt = 0; attempt < 2; attempt++) {
+		uint32_t v0 = data->stats.vsyncs;
+
+		data->app_on_screen = false;
+		data->app_enabled = enable;
+		data->app_enable_pending = true;
+		plane_enable(dev, PLANE_VID, enable);
+		ovr_set_layer(dev, 0, PLANE_VID, enable);
+		(void)vp_go(dev);
+		if (data->stats.vsyncs == v0) {
+			break;
+		}
+	}
 	data->stats.app_plane_enabled = enable;
-	return vp_go(dev);
+	return 0;
+}
+
+bool am62p_dss_app_plane_on_screen(const struct device *dev)
+{
+	struct dss_data *data = dev->data;
+
+	return data->app_on_screen;
 }
 
 int am62p_dss_safety_premultiplied(const struct device *dev, bool on)

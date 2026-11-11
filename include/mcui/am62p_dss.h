@@ -40,6 +40,8 @@ struct am62p_dss_stats {
 	uint32_t go_timeouts;
 	uint32_t go_waits;     /* commits that rode on an already pending GO */
 	uint32_t safety_flips; /* safety layer buffer flips */
+	uint32_t first_safety_latch_ms; /* uptime when the first safety flip was latched, 0 = not yet */
+	uint32_t first_app_latch_ms;    /* uptime when the application plane first came on, 0 = not yet */
 	bool app_plane_enabled;
 };
 
@@ -60,6 +62,11 @@ void *am62p_dss_safety_buffer(const struct device *dev, uint32_t *width, uint32_
 /* Point the application plane at a new buffer (takes effect at the next vsync). */
 int am62p_dss_set_app_buffer(const struct device *dev, const struct am62p_dss_plane_cfg *cfg);
 int am62p_dss_enable_app_plane(const struct device *dev, bool enable);
+/* true once the hardware has latched the plane's enable (a vsync after the
+ * request), false from a request to change it until that latch: the plane and
+ * the buffer committed before it are what the panel shows.
+ */
+bool am62p_dss_app_plane_on_screen(const struct device *dev);
 /* Start / stop the video port. */
 int am62p_dss_output_enable(const struct device *dev, bool enable);
 int am62p_dss_wait_vsync(const struct device *dev, k_timeout_t timeout);

@@ -132,6 +132,52 @@ struct tisci_poll_data {
 	uint8_t seq;
 };
 
+/* Requests the firmware refused, kept for one report after the panel is up
+ * (mcui_tisci_report_refusals): a line on the 115200 Bd console is 5 ms of
+ * the display bring-up these requests are part of, and five of them are
+ * refused on every boot (the D-PHY's reference mux and four clock requests
+ * whose callers go on without them). The report names the device and the two
+ * bytes after it (clock and state, or clock and parent), which the line
+ * printed at once never did.
+ */
+#define REFUSAL_LOG_MAX 8
+static struct {
+	uint16_t type;
+	uint16_t dev;
+	uint8_t arg[2];
+} refusal_log[REFUSAL_LOG_MAX];
+static uint8_t refusal_count;
+
+static void refusal_record(uint16_t type, const void *req, size_t req_len)
+{
+	const uint8_t *b = req;
+	const size_t h = sizeof(struct tisci_hdr);
+
+	if (refusal_count < REFUSAL_LOG_MAX && req_len >= h + 6U) {
+		refusal_log[refusal_count].type = type;
+		refusal_log[refusal_count].dev = (uint16_t)(b[h] | (b[h + 1] << 8));
+		refusal_log[refusal_count].arg[0] = b[h + 4];
+		refusal_log[refusal_count].arg[1] = b[h + 5];
+	}
+	if (refusal_count < UINT8_MAX) {
+		refusal_count++;
+	}
+}
+
+void mcui_tisci_report_refusals(void)
+{
+	if (refusal_count == 0U) {
+		return;
+	}
+	printk("tisci_poll: %u request(s) refused (NACK), msg dev [arg arg]:", refusal_count);
+	for (uint8_t i = 0; i < MIN(refusal_count, REFUSAL_LOG_MAX); i++) {
+		printk(" 0x%04x %u [%u %u]", refusal_log[i].type, refusal_log[i].dev,
+		       refusal_log[i].arg[0], refusal_log[i].arg[1]);
+	}
+	printk("\n");
+	refusal_count = 0U;
+}
+
 static int thread_ready(const struct tisci_poll_config *cfg, uint8_t thread, bool rx)
 {
 	uint32_t status = sys_read32(SP_THREAD(cfg->rt, thread) + RT_THREAD_STATUS);
@@ -247,7 +293,7 @@ static int xfer(const struct device *dev, uint16_t type, void *req, size_t req_l
 			LOG_ERR("seq mismatch %u != %u", rh->seq, data->seq);
 			rc = -EPROTO;
 		} else if (!(rh->flags & TISCI_FLAG_RESP_GENERIC_ACK)) {
-			LOG_ERR("NACK for msg 0x%04x", type);
+			refusal_record(type, req, req_len);
 			rc = -EACCES;
 		} else if (resp) {
 			memcpy(resp, rbuf, MIN(resp_len, sizeof(rbuf)));
