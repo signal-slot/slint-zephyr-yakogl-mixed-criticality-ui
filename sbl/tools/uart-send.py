@@ -155,35 +155,47 @@ class Link:
         return None
 
     def send_file(self, data, first):
-        req = self.wait_request(60 if first else 30)
-        if req is None:
-            raise SystemExit('uart-send: the board never asked for the file (no C)')
-        crc = req == ord('C')
+        """Over the serial bridge the link stalls for one or two minutes at a
+        time (2026-11-11: two transfers lost that way). A block is retried for
+        up to 4 minutes, and when the board has given up meanwhile (CAN, then
+        it asks again with C/NAK) the file is started over, up to 3 times."""
+        for attempt in range(1, 4):
+            req = self.wait_request((60 if first else 30) if attempt == 1 else 180)
+            if req is None:
+                raise SystemExit('uart-send: the board never asked for the file (no C)')
+            if self._send_blocks(data, crc=(req == ord('C'))):
+                return
+            print(f'\n[uart-send] the board cancelled; starting the file over ({attempt} of 3)')
+        raise SystemExit('uart-send: the transfer was cancelled 3 times')
+
+    def _send_blocks(self, data, crc):
         n = 1
         for off in range(0, len(data), 1024):
             blk = data[off:off + 1024].ljust(1024, b'\x1a')
             pkt = bytes([STX, n & 0xFF, 0xFF - (n & 0xFF)]) + blk
             pkt += struct.pack('>H', crc16(blk)) if crc else bytes([sum(blk) & 0xFF])
-            for _ in range(10):
+            for _ in range(48):  # 48 x 5 s: a 4-minute stall survives
                 self.p.write(pkt)
                 c = self.reply(5)
                 if c == ACK:
                     break
                 if c == CAN:
-                    raise SystemExit('uart-send: the board cancelled the transfer')
+                    self.buf.clear()
+                    return False
             else:
-                raise SystemExit(f'uart-send: block {n} not acknowledged')
+                raise SystemExit(f'uart-send: block {n} not acknowledged for 4 minutes')
             n += 1
             if n % 64 == 0:
                 sys.stdout.write(f'\r  {off + 1024} of {len(data)} bytes')
                 sys.stdout.flush()
-        for _ in range(10):
+        for _ in range(40):
             self.p.write(bytes([EOT]))
             if self.reply(3) == ACK:
                 break
         else:
             raise SystemExit('uart-send: EOT not acknowledged')
         sys.stdout.write(f'\r  {len(data)} bytes sent\n')
+        return True
 
     def recv_status(self, timeout=120):
         """The SBL's 4-byte answer, an XMODEM transfer from the board."""

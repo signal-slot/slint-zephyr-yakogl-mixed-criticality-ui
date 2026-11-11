@@ -1,0 +1,25 @@
+From: Signal Slot Inc. (yakogl showcase)
+Subject: [PATCH] xmodem: wait five minutes, not 32 s, for the next packet
+
+The UART SBL is driven through a serial bridge whose link stalls for one
+or two minutes at a time (2026-11-11: two transfers cancelled by the board
+after 32 s without a packet start). The sender retries a block for four
+minutes; the receiver now waits up to 150 x 2 s per phase before CAN.
+Only the UART (test) SBL uses xmodem; the eMMC boot does not.
+---
+diff --git a/source/drivers/bootloader/xmodem.c b/source/drivers/bootloader/xmodem.c
+index 6ca22ef2..b4d1fcdd 100644
+--- a/source/drivers/bootloader/xmodem.c
++++ b/source/drivers/bootloader/xmodem.c
+@@ -90,7 +90,10 @@ int xmodemReceive(unsigned char *dest, int destsz)
+ 	int retry, retrans = MAXRETRANS;
+ 
+ 	for(;;) {
+-		for( retry = 0; retry < 16; ++retry) {
++		/* yakogl: 150 tries of 2 s (was 16): the UART reaches the PC through a
++		 * serial bridge whose link stalls for one or two minutes at a time, and
++		 * the sender keeps retrying a block for four minutes. */
++		for( retry = 0; retry < 150; ++retry) {
+ 			if (trychar) _outbyte(trychar);
+ 			if ((c = _inbyte((DLY_1S)<<1)) >= 0) {
+ 				switch (c) {
