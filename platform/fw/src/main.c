@@ -94,6 +94,8 @@ int main(void)
 	uint64_t now = (uint64_t)k_uptime_get();
 #if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
 	int64_t next_render = 0;
+	/* the longest pass of the loop below so far, for the start-up timeline */
+	uint32_t longest_ms = 0, longest_locked_ms = 0, longest_at_ms = 0;
 #endif
 	uint32_t ticks = 0;
 
@@ -111,6 +113,9 @@ int main(void)
 	fw_wdt_setup();
 
 	for (;;) {
+#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+		uint32_t pass_start = k_uptime_get_32();
+#endif
 #if defined(CONFIG_MCUI_FW_BRINGUP_DIAG)
 		if (ticks < 3) {
 			printk("main: iteration %u at %u ms\n", ticks, k_uptime_get_32());
@@ -125,6 +130,9 @@ int main(void)
 		 * model with, whenever this thread had to wait for the lock.
 		 */
 		now = (uint64_t)k_uptime_get();
+#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+		uint32_t locked_start = (uint32_t)now;
+#endif
 		plat_set_inputs(&plat, &in);
 		fw_link_poll(&plat, now);
 		bool published = plat_tick(&plat, now);
@@ -147,9 +155,10 @@ int main(void)
 		}
 #endif
 		fw_plat_unlock();
-
 #if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
-		fw_display_report();
+		uint32_t locked_ms = k_uptime_get_32() - locked_start;
+
+		fw_display_report(longest_ms, longest_locked_ms, longest_at_ms);
 #endif
 #if defined(CONFIG_MCUI_TISCI_POLL)
 		/* What the device manager refused during the display bring-up, in
@@ -162,6 +171,16 @@ int main(void)
 
 		/* The watchdog is fed only while the model and the render loop make progress. */
 		wdt_feed_now();
+#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+		/* everything this pass did but the sleep below */
+		uint32_t pass_ms = k_uptime_get_32() - pass_start;
+
+		if (pass_ms > longest_ms) {
+			longest_ms = pass_ms;
+			longest_locked_ms = locked_ms;
+			longest_at_ms = pass_start;
+		}
+#endif
 		if (++ticks % (5000 / CONFIG_MCUI_FW_TICK_MS) == 0) {
 			LOG_INF("t=%llu ms a53=%s apps_alive=%d warnings=0x%x safety_frame=%u fuel=%d mL hr=%d",
 				(unsigned long long)now, plat.a53_alive ? "alive" : "LOST",

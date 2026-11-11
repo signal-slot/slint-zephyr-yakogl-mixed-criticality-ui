@@ -49,8 +49,10 @@ int fw_display_render(struct plat *p); /* -EBUSY when deferred */
 bool fw_display_transition_due(const struct plat *p);
 /* Prints this core's start-up timeline once, when the application's first
  * picture is on the panel; call it without the platform lock (a console line
- * is milliseconds). */
-void fw_display_report(void);
+ * is milliseconds).  The caller gives its longest loop pass so far: how long,
+ * how much of that with the platform lock held, and the uptime it began at. */
+void fw_display_report(uint32_t longest_pass_ms, uint32_t longest_pass_locked_ms,
+		       uint32_t longest_pass_at_ms);
 /* Slint software renderer for the safety layer (CONFIG_MCUI_FW_SLINT):
  * display_slint.c. init once the DSS is up; render returns 1 when it drew
  * into buf, 0 when nothing changed, <0 on error. */

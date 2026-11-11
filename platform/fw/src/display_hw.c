@@ -49,7 +49,13 @@ static bool plane_on;                /* the plane is enabled, or its enable is o
 /* The safety layer on the panel: does the latched buffer cover the plane? */
 static bool flipped_opaque, front_opaque;
 static uint32_t t_init_ms, t_transparent_ms;
+/* the first time the application's picture was found on the panel, and the
+ * layer's first render for it (0 = not yet)
+ */
+static uint32_t t_picture_seen_ms, t_open_render_start_ms, t_open_render_end_ms;
 static bool timeline_printed;
+/* the touch controller's longest poll so far and the uptime it began at */
+static uint32_t touch_longest_ms, touch_longest_at_ms;
 static K_SEM_DEFINE(vsync_sem, 0, 1);
 static uint32_t vsync_count;
 
@@ -102,7 +108,12 @@ int fw_display_init(void)
  */
 static bool app_picture_shown(const struct plat *p)
 {
-	return plat_rich_ui_alive(p) && app_frame_live && am62p_dss_app_plane_on_screen(dss);
+	bool shown = plat_rich_ui_alive(p) && app_frame_live && am62p_dss_app_plane_on_screen(dss);
+
+	if (shown && t_picture_seen_ms == 0U) {
+		t_picture_seen_ms = k_uptime_get_32();
+	}
+	return shown;
 }
 
 bool fw_display_transition_due(const struct plat *p)
@@ -115,8 +126,16 @@ bool fw_display_transition_due(const struct plat *p)
  * core's uptime (its clock starts when the SBL releases it).  The A53 prints
  * the system counter at which it heard of the same latch, which places these
  * on the power-on timeline (docs/display-sharing.md).
+ *
+ * Between the A53's frame being latched and the layer opening over it lie the
+ * main loop noticing the picture (seen), the layer's first render for it
+ * (start to end) and that render's latch.  The longest pass of the main loop
+ * and the longest poll of the touch controller are there because 0.8 s went
+ * missing between "latched" and "transparent" on every cold boot of
+ * 2026-11-12 with none of these stamped.
  */
-void fw_display_report(void)
+void fw_display_report(uint32_t longest_pass_ms, uint32_t longest_pass_locked_ms,
+		       uint32_t longest_pass_at_ms)
 {
 	struct am62p_dss_stats st;
 
@@ -126,8 +145,13 @@ void fw_display_report(void)
 	timeline_printed = true;
 	am62p_dss_get_stats(dss, &st);
 	printk("[YKTL] r5f uptime ms: display up %u, safety layer on the panel %u, "
-	       "first A53 frame latched %u, layer transparent over it %u\n",
-	       t_init_ms, st.first_safety_latch_ms, st.first_app_latch_ms, t_transparent_ms);
+	       "first A53 frame latched %u, seen %u, layer rendered for it %u to %u, "
+	       "layer transparent over it %u; longest main loop pass %u ms (%u locked) "
+	       "from %u, longest touch poll %u ms from %u\n",
+	       t_init_ms, st.first_safety_latch_ms, st.first_app_latch_ms, t_picture_seen_ms,
+	       t_open_render_start_ms, t_open_render_end_ms, t_transparent_ms,
+	       longest_pass_ms, longest_pass_locked_ms, longest_pass_at_ms,
+	       touch_longest_ms, touch_longest_at_ms);
 }
 
 static uint32_t render_deferred;
@@ -206,8 +230,17 @@ int fw_display_render(struct plat *p)
 	}
 	uint32_t *back = am62p_dss_safety_buffer(dss, &layer_w, &layer_h, &layer_stride);
 	uint32_t t0 = k_cycle_get_32();
+	bool first_open = alive && t_open_render_start_ms == 0U;
 
-	if (fw_display_slint_render(p, back, layer_stride / 4, full, alive) <= 0) {
+	if (first_open) {
+		t_open_render_start_ms = k_uptime_get_32();
+	}
+	int drawn = fw_display_slint_render(p, back, layer_stride / 4, full, alive);
+
+	if (first_open) {
+		t_open_render_end_ms = k_uptime_get_32();
+	}
+	if (drawn <= 0) {
 		/* nothing changed on screen (or the renderer is down): no flip */
 		return 0;
 	}
@@ -345,7 +378,15 @@ static void touch_thread(void *a, void *b, void *c)
 	ARG_UNUSED(b);
 	ARG_UNUSED(c);
 	for (;;) {
+		uint32_t t0 = k_uptime_get_32();
+
 		fw_touch_poll();
+		uint32_t ms = k_uptime_get_32() - t0;
+
+		if (ms > touch_longest_ms) {
+			touch_longest_ms = ms;
+			touch_longest_at_ms = t0;
+		}
 		k_sleep(K_MSEC(30));
 	}
 }
