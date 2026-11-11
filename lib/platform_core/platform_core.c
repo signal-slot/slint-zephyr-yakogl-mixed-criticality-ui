@@ -377,8 +377,14 @@ bool plat_tick(struct plat *p, uint64_t now_ms)
 	vehicle_tick(p, dt);
 	medical_tick(p, dt);
 
-	/* A53 liveness */
-	if (p->a53_alive && (now_ms - p->hb_last_ms) > PLAT_HEARTBEAT_TIMEOUT_MS) {
+	/* A53 liveness.  The heartbeat's stamp can be later than this tick's: the
+	 * link thread takes its own time and may run between the caller reading
+	 * the clock and calling here (it did whenever the caller waited for the
+	 * platform lock).  The unsigned difference then wrapped to a huge age and
+	 * a live A53 was declared lost; a heartbeat from "the future" is fresh.
+	 */
+	if (p->a53_alive && now_ms > p->hb_last_ms &&
+	    (now_ms - p->hb_last_ms) > PLAT_HEARTBEAT_TIMEOUT_MS) {
 		p->a53_alive = false;
 		p->a53_lost_events++;
 		for (uint32_t i = 0; i < p->n_apps; i++) {

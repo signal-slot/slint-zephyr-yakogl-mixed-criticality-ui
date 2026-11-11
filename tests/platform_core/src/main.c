@@ -103,6 +103,34 @@ ZTEST(platform_core, test_heartbeat_loss_detected)
 	zassert_true(p.snap.safety_bg_opaque);
 }
 
+/* The link thread stamps a heartbeat with its own reading of the clock, which
+ * can be later than the time the main loop read before it ticks the model.
+ */
+ZTEST(platform_core, test_heartbeat_newer_than_tick_is_not_a_loss)
+{
+	uint64_t t = 5000;
+	struct cluster_heartbeat hb = {.counter = 1};
+	struct cluster_app_status app = {.slot = 0, .state = CLUSTER_APP_RUNNING};
+	int lost_before = a53_lost_calls;
+
+	plat_init(&p, t);
+	plat_heartbeat(&p, &hb, t);
+	plat_app_status(&p, &app);
+	run(&t, 100);
+	/* the heartbeat arrives 7 ms after the main loop read the clock */
+	plat_heartbeat(&p, &hb, t + 17);
+	t += 10;
+	plat_tick(&p, t);
+	zassert_true(p.a53_alive, "a heartbeat newer than the tick was taken for a loss");
+	zassert_true(plat_rich_ui_alive(&p), "the application was marked stopped");
+	zassert_equal(a53_lost_calls, lost_before, "recovery hook called");
+	/* and a real loss is still found, counted from that heartbeat */
+	run(&t, 1500);
+	zassert_true(p.a53_alive);
+	run(&t, 100);
+	zassert_false(p.a53_alive, "heartbeat loss not detected");
+}
+
 ZTEST(platform_core, test_format_value)
 {
 	char s[16];
