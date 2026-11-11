@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+tests:
+  mcui.first_picture:
+    tags: mcui platform display
+    platform_allow:
+      - native_sim
