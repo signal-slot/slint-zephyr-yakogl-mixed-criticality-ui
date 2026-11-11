@@ -154,6 +154,20 @@ Supervisor はアプリごとに自分専有の front バッファを持ち、�
 - 切り替えが必要になったら 30 Hz の描画周期を待たずに次の 10 ms tick で描く
   （`fw_display_transition_due()`）。
 
+電源投入後に最初に見える絵（`platform/fw/src/first_picture.h`、`CONFIG_MCUI_FW_FIRST_PICTURE_COMPOSED`）:
+
+- R5F は DSS、DSI、ブリッジを起動直後に立ち上げるが、バックライト（`main_gpio1` 16、パネルドライバの
+  `panel_sn65dsi83_backlight()`）は点けない。パネルは暗いまま走査されている。
+- 待つあいだ、安全層は透明な形（アプリが生きているときの形）で描いてラッチしておく。値が変わったら
+  その矩形だけ描き直す。不透明なメーター枠（1 枚 60〜110 ms）は描かない。
+- アプリの 1 フレーム目のラッチ（アプリ面の有効化とバッファが同じ GO でラッチされた vsync）で、
+  DSS の割り込みの中からバックライトを点ける。最初に光る 1 枚が、安全層とリッチ UI を重ねた絵になる。
+- `CONFIG_MCUI_FW_FIRST_PICTURE_DEADLINE_MS`（既定 1500 ms、R5F の uptime）までにアプリの絵が
+  ラッチされなければ、安全層を不透明に描き直し、そのフリップがラッチされた vsync でバックライトを点ける
+  （これまでの起動時の絵）。期限のあとに来たアプリのフレームは、点灯後に通常の切り替えで加わる。
+- 点灯後の規則（A53 の停止、再起動）は上のとおりで変わらない。バックライトは消さない。
+- 判断は `first_picture.c` にあり、`tests/first_picture` がホストで確かめる。
+
 Supervisor 側は、リッチ UI の 1 フレーム目（GPU が描き終えたもの）をそのまま R5F に渡す
 （`supervisor/core/rich_ui.c`）。以前は 1 フレーム目を捨てて描き直しており、3 vsync 遅れていた。
 
@@ -166,11 +180,15 @@ Supervisor 側は、リッチ UI の 1 フレーム目（GPU が描き終えた�
   `[YKTL] a53 rich UI: thread egl built rendered gpu sent vsync shown`、
   `[YKTL] a53 shaders: N compiled on the board, M taken from the precompiled table`。
   値は GTC の µs（A53 の generic timer は GTC を数える）。SBL の行の N を足すと stage1 先頭からの時刻になる。
-- R5F（R5F のコンソール、安全層が透明になったあと 1 回）:
-  `[YKTL] r5f uptime ms: display up, safety layer on the panel, first A53 frame latched, layer transparent over it`。
+- R5F（R5F のコンソール、パネルが点灯し安全層が透明になったあと 1 回）:
+  `[YKTL] r5f uptime ms: display up, safety layer latched, first A53 frame latched, backlight on (composite | own picture ...), seen, layer first rendered transparent A to B, layer transparent over the A53 frame; longest main loop pass L ms (K locked) from U, longest touch poll P ms from Q`。
   R5F の uptime（SBL が R5F を放した時点が 0）。`first A53 frame latched` は Supervisor の `shown` と同じ
   ラッチなので、`shown` − `first A53 frame latched` が R5F の 0 点の GTC 時刻になる。
-- R5F は起動 200 ms 後に、DM が断った TISCI 要求を 1 行で出す
+  `backlight on` が最初に光った時刻で、`composite` ならその vsync は `first A53 frame latched` と同じ。
+  `seen` はメインループがアプリの絵を初めて認めた時刻、`longest main loop pass` はその時点までで
+  最も長かった 1 周（うちモデルのロックを持っていた時間、始まった時刻）、`longest touch poll` は
+  タッチコントローラの I2C 読み出しで最も長かった 1 回。
+- R5F はメインループの 20 周目に、DM が断った TISCI 要求を 1 行で出す
   （`tisci_poll: N request(s) refused (NACK), msg dev [arg arg]: ...`）。以前は 1 件ごとに即座に 1 行出しており、
   パネルの立ち上げ中に 5 行（約 27 ms）かかっていた。
 

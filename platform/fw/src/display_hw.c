@@ -19,6 +19,15 @@
  * showed the layer's elements on black for that second, power-on boot
  * 2026-11-11).  The plane is switched off only after the opaque layer has
  * been latched over it.
+ *
+ * The first picture after power-on is the composed one (first_picture.h).
+ * The display path is brought up at once but the backlight stays off; the
+ * layer is rendered in its transparent form and latched in the dark, and is
+ * kept current there (a few small rectangles a frame, not the 60 to 110 ms
+ * opaque meter frame).  The vsync that latches the application's first frame
+ * switches the backlight on, in the interrupt.  With no application picture
+ * by CONFIG_MCUI_FW_FIRST_PICTURE_DEADLINE_MS the layer is rendered opaque,
+ * as it was from the start before, and the backlight follows its latch.
  */
 
 #include "fw.h"
@@ -26,7 +35,9 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/cache.h>
 #include <mcui/am62p_dss.h>
+#include <mcui/panel_sn65dsi83.h>
 #include <cluster/ipc.h>
+#include "first_picture.h"
 #if DT_NODE_HAS_STATUS(DT_CHOSEN(zephyr_touch), okay)
 #include <zephyr/input/input.h>
 #endif
@@ -34,6 +45,8 @@
 LOG_MODULE_REGISTER(fw_display, CONFIG_MCUI_FW_LOG_LEVEL);
 
 static const struct device *dss = DEVICE_DT_GET(DT_CHOSEN(zephyr_display));
+/* the panel whose backlight this core switches, if the board has one */
+static const struct device *panel = DEVICE_DT_GET_ANY(mcui_sn65dsi83_lvds_panel);
 static uint32_t *layer;
 static uint32_t layer_w, layer_h, layer_stride;
 static uint32_t frames;
@@ -48,6 +61,15 @@ static volatile bool app_frame_live; /* the newest FRAME carries a running appli
 static bool plane_on;                /* the plane is enabled, or its enable is on the way */
 /* The safety layer on the panel: does the latched buffer cover the plane? */
 static bool flipped_opaque, front_opaque;
+/* The first picture (first_picture.h).  `first` changes in the vsync interrupt
+ * (the light goes on) and on the main thread with interrupts locked (the
+ * deadline); layer_flipped and flipped_opaque are written by the main thread
+ * with interrupts locked, around the flip they describe.
+ */
+static struct first_picture first;
+static bool layer_flipped;         /* a rendered buffer has been handed to the DSS */
+static volatile bool rich_ui_seen; /* plat_rich_ui_alive() as the main thread last saw it */
+static uint32_t t_backlight_ms;
 static uint32_t t_init_ms, t_transparent_ms;
 /* the first time the application's picture was found on the panel, and the
  * layer's first render for it (0 = not yet)
@@ -60,10 +82,34 @@ static K_SEM_DEFINE(vsync_sem, 0, 1);
 static uint32_t vsync_count;
 
 
+static void backlight_on(void)
+{
+	if (panel != NULL) {
+		(void)panel_sn65dsi83_backlight(panel, true);
+	}
+	t_backlight_ms = k_uptime_get_32();
+}
+
+/* In the DSS interrupt, after the driver has taken note of what this vsync
+ * latched.  While the panel is dark this is where it is lit: at the vsync
+ * that put a whole picture on the planes, not a main-loop tick later.
+ */
 static void dss_vsync_cb(const struct device *dev, void *user)
 {
-	ARG_UNUSED(dev);
 	ARG_UNUSED(user);
+	if (!first_picture_lit(&first)) {
+		const struct first_picture_latched l = {
+			/* no flip in flight: the buffer last handed over is the one shown */
+			.layer = layer_flipped && am62p_dss_safety_back_free(dev),
+			.layer_opaque = flipped_opaque,
+			.app_picture = rich_ui_seen && app_frame_live &&
+				       am62p_dss_app_plane_on_screen(dev),
+		};
+
+		if (first_picture_latch(&first, &l)) {
+			backlight_on();
+		}
+	}
 	vsync_count++;
 	k_sem_give(&vsync_sem);
 }
@@ -97,9 +143,17 @@ int fw_display_init(void)
 		return -EIO;
 	}
 	(void)am62p_dss_safety_premultiplied(dss, true);
+	first_picture_init(&first, IS_ENABLED(CONFIG_MCUI_FW_FIRST_PICTURE_COMPOSED)
+					   ? CONFIG_MCUI_FW_FIRST_PICTURE_DEADLINE_MS : 0);
 	am62p_dss_set_vsync_callback(dss, dss_vsync_cb, NULL);
 	t_init_ms = k_uptime_get_32();
-	return am62p_dss_output_enable(dss, true);
+	int rc = am62p_dss_output_enable(dss, true);
+
+	if (first_picture_lit(&first)) {
+		/* not held dark: lit from the start, whoever left the backlight off */
+		backlight_on();
+	}
+	return rc;
 }
 
 /* The picture the layer is drawn for: the application's only when the
@@ -108,7 +162,10 @@ int fw_display_init(void)
  */
 static bool app_picture_shown(const struct plat *p)
 {
-	bool shown = plat_rich_ui_alive(p) && app_frame_live && am62p_dss_app_plane_on_screen(dss);
+	bool rich = plat_rich_ui_alive(p);
+	bool shown = rich && app_frame_live && am62p_dss_app_plane_on_screen(dss);
+
+	rich_ui_seen = rich; /* for the vsync interrupt, which cannot take the model's lock */
 
 	if (shown && t_picture_seen_ms == 0U) {
 		t_picture_seen_ms = k_uptime_get_32();
@@ -116,39 +173,64 @@ static bool app_picture_shown(const struct plat *p)
 	return shown;
 }
 
-bool fw_display_transition_due(const struct plat *p)
+/* The form the layer has to be in now: transparent while the dark panel
+ * waits for the application's first frame, then as that picture is shown or
+ * not.  Also where the wait ends without one (the deadline).
+ */
+static bool layer_alive_now(const struct plat *p)
 {
-	return layer != NULL && app_picture_shown(p) != last_alive_rendered;
+	bool shown = app_picture_shown(p);
+	unsigned int key = irq_lock();
+
+	(void)first_picture_deadline(&first, k_uptime_get_32(), shown);
+	bool alive = first_picture_layer_alive(&first, shown);
+
+	irq_unlock(key);
+	return alive;
 }
 
-/* The start-up timeline of this core, once, when the application's first
- * picture is on the panel under the transparent layer: milliseconds of this
- * core's uptime (its clock starts when the SBL releases it).  The A53 prints
- * the system counter at which it heard of the same latch, which places these
- * on the power-on timeline (docs/display-sharing.md).
+bool fw_display_transition_due(const struct plat *p)
+{
+	return layer != NULL && layer_alive_now(p) != last_alive_rendered;
+}
+
+/* The start-up timeline of this core, once, when the panel is lit and (with
+ * an application) the transparent layer is over its picture: milliseconds of
+ * this core's uptime (its clock starts when the SBL releases it).  The A53
+ * prints the system counter at which it heard of the same latch, which places
+ * these on the power-on timeline (docs/display-sharing.md).
  *
- * Between the A53's frame being latched and the layer opening over it lie the
- * main loop noticing the picture (seen), the layer's first render for it
- * (start to end) and that render's latch.  The longest pass of the main loop
- * and the longest poll of the touch controller are there because 0.8 s went
- * missing between "latched" and "transparent" on every cold boot of
- * 2026-11-12 with none of these stamped.
+ * "backlight on" is the first lit frame: `composite` when it is the layer
+ * over the application's first frame (then it is the vsync that latched that
+ * frame), `own picture` when the deadline passed without one.  The layer's
+ * first transparent render is the one made ahead, in the dark.  The longest
+ * pass of the main loop and the longest poll of the touch controller are
+ * there because 0.8 s went missing between "latched" and "transparent" on
+ * every cold boot of 2026-11-12 with none of these stamped.
  */
 void fw_display_report(uint32_t longest_pass_ms, uint32_t longest_pass_locked_ms,
 		       uint32_t longest_pass_at_ms)
 {
+	static const char *const kind[] = {
+		[FIRST_PICTURE_NONE] = "not held dark",
+		[FIRST_PICTURE_COMPOSITE] = "composite",
+		[FIRST_PICTURE_OWN] = "own picture, no A53 frame by the deadline",
+	};
 	struct am62p_dss_stats st;
 
-	if (timeline_printed || t_transparent_ms == 0U) {
+	if (timeline_printed || t_backlight_ms == 0U ||
+	    (first.kind != FIRST_PICTURE_OWN && t_transparent_ms == 0U)) {
 		return;
 	}
 	timeline_printed = true;
 	am62p_dss_get_stats(dss, &st);
-	printk("[YKTL] r5f uptime ms: display up %u, safety layer on the panel %u, "
-	       "first A53 frame latched %u, seen %u, layer rendered for it %u to %u, "
-	       "layer transparent over it %u; longest main loop pass %u ms (%u locked) "
+	printk("[YKTL] r5f uptime ms: display up %u, safety layer latched %u, "
+	       "first A53 frame latched %u, backlight on %u (%s), seen %u, "
+	       "layer first rendered transparent %u to %u, "
+	       "layer transparent over the A53 frame %u; longest main loop pass %u ms (%u locked) "
 	       "from %u, longest touch poll %u ms from %u\n",
-	       t_init_ms, st.first_safety_latch_ms, st.first_app_latch_ms, t_picture_seen_ms,
+	       t_init_ms, st.first_safety_latch_ms, st.first_app_latch_ms, t_backlight_ms,
+	       kind[first.kind], t_picture_seen_ms,
 	       t_open_render_start_ms, t_open_render_end_ms, t_transparent_ms,
 	       longest_pass_ms, longest_pass_locked_ms, longest_pass_at_ms,
 	       touch_longest_ms, touch_longest_at_ms);
@@ -179,7 +261,8 @@ int fw_display_render(struct plat *p)
 	}
 	/* the last flip is on the panel */
 	front_opaque = flipped_opaque;
-	if (!front_opaque && last_alive_rendered && t_transparent_ms == 0U) {
+	if (first_picture_lit(&first) && !front_opaque && last_alive_rendered &&
+	    t_transparent_ms == 0U) {
 		t_transparent_ms = k_uptime_get_32();
 	}
 	/* An A53 that stopped answering shows nothing again before it sends a
@@ -205,9 +288,16 @@ int fw_display_render(struct plat *p)
 	 * picture is shown (which also switches between band-only and full-screen
 	 * layouts).  While it is not the card animates, so keep redrawing then.
 	 */
-	bool alive = app_picture_shown(p);
+	bool alive = layer_alive_now(p);
+	/* Transparent ahead of the application (the dark wait): the model must
+	 * not take that for an application that has run.
+	 */
+	bool ahead = alive && first.state == FIRST_PICTURE_WAIT;
+	bool ever_alive = p->app_ever_alive || (alive && !ahead);
 	bool changed = p->snap.gen != last_gen || p->indicator_phase != last_phase ||
 		       alive != last_alive_rendered;
+
+	p->app_ever_alive = ever_alive;
 
 	if (alive != last_alive_rendered) {
 		full_frames_left = 2; /* the transition must reach both buffers */
@@ -237,6 +327,7 @@ int fw_display_render(struct plat *p)
 	}
 	int drawn = fw_display_slint_render(p, back, layer_stride / 4, full, alive);
 
+	p->app_ever_alive = ever_alive; /* the renderer sets it for any transparent frame */
 	if (first_open) {
 		t_open_render_end_ms = k_uptime_get_32();
 	}
@@ -247,8 +338,13 @@ int fw_display_render(struct plat *p)
 	uint32_t t1 = k_cycle_get_32();
 
 	sys_cache_data_flush_range(back, layer_h * layer_stride);
+	/* the flip and what it carries, as one step for the vsync interrupt */
+	unsigned int key = irq_lock();
+
 	(void)am62p_dss_safety_flip(dss);
 	flipped_opaque = !alive;
+	layer_flipped = true;
+	irq_unlock(key);
 	render_cycles_last = t1 - t0;
 	convert_cycles_last = k_cycle_get_32() - t1;
 	frames++;
@@ -289,6 +385,18 @@ void fw_display_on_frame(const struct cluster_frame *f)
 		plane_on = true;
 	}
 	app_frame_live = true;
+}
+
+void fw_display_first_picture(const char **state, uint32_t *backlight_ms)
+{
+	static const char *const names[] = {
+		[FIRST_PICTURE_WAIT] = "dark, waiting for the A53's first frame",
+		[FIRST_PICTURE_FALLBACK] = "dark, deadline passed, own picture on its way",
+		[FIRST_PICTURE_LIT] = "lit",
+	};
+
+	*state = names[first.state];
+	*backlight_ms = t_backlight_ms;
 }
 
 void fw_display_stats(uint32_t *safety_frames, struct am62p_dss_stats *dss_stats,

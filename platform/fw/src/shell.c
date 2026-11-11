@@ -139,6 +139,11 @@ static int cmd_dss(const struct shell *sh, size_t argc, char **argv)
 		    ls.drains, ls.frames_rx, ls.frames_skipped, st.go_waits);
 	shell_print(sh, "safety: flips=%u render_deferred=%u", st.safety_flips,
 		    fw_display_render_deferred());
+	const char *fp_state;
+	uint32_t fp_ms;
+
+	fw_display_first_picture(&fp_state, &fp_ms);
+	shell_print(sh, "first picture: %s, backlight on at %u ms", fp_state, fp_ms);
 	shell_print(sh, "link: hb_rx=%u max_hb_gap=%u ms max_drain_gap=%u ms", ls.hb_rx, ls.max_hb_gap_ms,
 		    ls.max_drain_gap_ms);
 	return 0;

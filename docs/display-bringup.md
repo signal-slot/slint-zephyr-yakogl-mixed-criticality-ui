@@ -66,7 +66,7 @@ R5F が DSS1 → Cadence DSI → SN65DSI83 → RVT70HSDNWCA0 を所有し、A53 
 - DSI の入力選択: Cadence の `IF_VID_SELECT` に DPI 入力（id 1）を指定している。J721E の Linux と同じ。
 - `MCTL_ULPOUT_TIME` の sysclk 周波数は TISCI から読む（読めない場合 200 MHz と仮定）。
 - SN65DSI83 の VOD swing/termination は Linux の既定に合わせて固定している。
-- バックライトは GPIO1_16（PWM_3_DSI）を High に固定。輝度調整は ehrpwm ドライバへの置き換えが必要。
+- バックライトは GPIO1_16（PWM_3_DSI）を High にする。R5F のファームウェアでは最初の絵がラッチされた時点で点ける（`docs/display-sharing.md`）。輝度調整は ehrpwm ドライバへの置き換えが必要。
 - タッチ（ILI2132A）は R5F が読んで A53 に転送する。A53 側の入力経路は QEMU で確認済み。
 
 ## 判定 3 との関係

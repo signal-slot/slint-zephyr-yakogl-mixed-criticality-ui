@@ -10,7 +10,7 @@ target_sources_ifdef(CONFIG_MCUI_FW_LINK_NONE app PRIVATE src/link_none.c)
 target_sources_ifdef(CONFIG_MCUI_FW_SHELL app PRIVATE src/shell.c)
 target_sources_ifdef(CONFIG_MCUI_FW_BRINGUP_DIAG app PRIVATE src/diag.c)
 target_sources_ifdef(CONFIG_MCUI_FW_RPROC_MBOX app PRIVATE src/rproc_mbox.c)
-target_sources_ifdef(CONFIG_MCUI_FW_DISPLAY_DSS app PRIVATE src/display_hw.c)
+target_sources_ifdef(CONFIG_MCUI_FW_DISPLAY_DSS app PRIVATE src/display_hw.c src/first_picture.c)
 target_sources_ifdef(CONFIG_MCUI_FW_SLINT app PRIVATE src/display_slint.c)
 
 # ---------------------------------------------------------------------------

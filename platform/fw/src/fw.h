@@ -44,8 +44,10 @@ void fw_link_get_stats(struct fw_link_stats *out);
 struct am62p_dss_stats;
 int fw_display_init(void);
 int fw_display_render(struct plat *p); /* -EBUSY when deferred */
-/* The application's picture came on or went away since the last render: the
- * layer has to follow now, not at its next 30 Hz slot. */
+/* The application's picture came on or went away since the last render, or
+ * the dark panel's wait for it ran out: the layer has to follow now, not at
+ * its next 30 Hz slot.  Call it on every pass: it is also where the wait's
+ * deadline is looked at. */
 bool fw_display_transition_due(const struct plat *p);
 /* Prints this core's start-up timeline once, when the application's first
  * picture is on the panel; call it without the platform lock (a console line
@@ -79,6 +81,9 @@ int fw_display_slint_render_background(uint32_t *buf, uint32_t stride_px);
  * message the Slint crate logs, a panic included (its length). Weak no-op. */
 void fw_display_slint_distress(bool alloc_failed, size_t size);
 uint32_t fw_display_render_deferred(void);
+/* The first picture (first_picture.h): where it stands, in words, and the
+ * uptime the backlight went on (0 = still dark). */
+void fw_display_first_picture(const char **state, uint32_t *backlight_ms);
 void fw_display_on_frame(const struct cluster_frame *f);
 void fw_display_stats(uint32_t *safety_frames, struct am62p_dss_stats *dss_stats,
 		      struct cluster_frame *frame);

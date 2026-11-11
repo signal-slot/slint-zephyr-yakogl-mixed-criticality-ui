@@ -27,6 +27,29 @@ config MCUI_FW_DISPLAY_DSS
 	depends on MCUI_DSS_AM62P
 	select INPUT
 
+config MCUI_FW_FIRST_PICTURE_COMPOSED
+	bool "The first picture on the panel is the safety layer over the A53's first frame"
+	default y
+	depends on MCUI_FW_DISPLAY_DSS
+	help
+	  The display path is brought up at boot but the backlight stays off
+	  until the application's first frame is latched under the safety
+	  layer, which is rendered transparent ahead (src/first_picture.h).
+	  The panel driver must leave the backlight to the firmware:
+	  CONFIG_MCUI_PANEL_SN65DSI83_BACKLIGHT_AT_INIT=n.  With n here the
+	  firmware lights the panel at start with its own opaque picture.
+
+config MCUI_FW_FIRST_PICTURE_DEADLINE_MS
+	int "Uptime (ms) after which the safety layer lights the panel alone"
+	default 1500
+	range 1 60000
+	depends on MCUI_FW_FIRST_PICTURE_COMPOSED
+	help
+	  No application picture latched by then: the layer is rendered in its
+	  opaque form (its own background and meter frame) and the backlight
+	  goes on when that is latched, about 0.15 s later.  A safety layer
+	  does not wait for the rich UI longer than this.
+
 config MCUI_FW_SLINT
 	bool
 	default y

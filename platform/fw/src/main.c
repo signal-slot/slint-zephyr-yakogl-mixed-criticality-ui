@@ -147,7 +147,9 @@ int main(void)
 			fw_link_send_snapshot(&plat.snap);
 		}
 #if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
-		if ((int64_t)now >= next_render || fw_display_transition_due(&plat)) {
+		bool due = fw_display_transition_due(&plat);
+
+		if ((int64_t)now >= next_render || due) {
 			/* -EBUSY: the back buffer is still on screen; retry next tick */
 			if (fw_display_render(&plat) != -EBUSY) {
 				next_render = (int64_t)now + 1000 / 30;
