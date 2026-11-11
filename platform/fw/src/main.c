@@ -112,15 +112,20 @@ int main(void)
 	fw_wdt_setup();
 
 	for (;;) {
-		now = (uint64_t)k_uptime_get();
 #if defined(CONFIG_MCUI_FW_BRINGUP_DIAG)
 		if (ticks < 3) {
-			printk("main: iteration %u at %llu ms\n", ticks, (unsigned long long)now);
+			printk("main: iteration %u at %u ms\n", ticks, k_uptime_get_32());
 		}
 #endif
 		fw_inputs_read(&in);
 
 		fw_plat_lock();
+		/* The model's time is read with the lock held.  Read before it, the
+		 * link thread (above this one, and first in line for the lock) could
+		 * stamp a heartbeat later than the time this pass then ticked the
+		 * model with, whenever this thread had to wait for the lock.
+		 */
+		now = (uint64_t)k_uptime_get();
 		plat_set_inputs(&plat, &in);
 		fw_link_poll(&plat, now);
 		bool published = plat_tick(&plat, now);
