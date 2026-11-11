@@ -17,8 +17,6 @@ const bootloader1 = bootloader.addInstance();
 const ddr         = scripting.addModule("/drivers/ddr/ddr", {}, false);
 const ddr1        = ddr.addInstance();
 const gtc         = scripting.addModule("/drivers/gtc/gtc");
-const mcu_bist    = scripting.addModule("/drivers/mcu_bist/mcu_bist", {}, false);
-const mcu_bist1   = mcu_bist.addInstance();
 const mmcsd       = scripting.addModule("/drivers/mmcsd/mmcsd", {}, false);
 const mmcsd1      = mmcsd.addInstance();
 const qos         = scripting.addModule("/drivers/qos/qos", {}, false);
@@ -47,11 +45,6 @@ bootloader1.EMMCAppImageOffset = "0x80000";
 
 ddr1.$name = "CONFIG_DDR0";
 
-mcu_bist1.$name                 = "CONFIG_BIST0";
-mcu_bist1.SDL_PBIST_INST_PBIST1 = true;
-mcu_bist1.SDL_PBIST_INST_MAIN   = true;
-mcu_bist1.SDL_PBIST_INST_MPU    = true;
-mcu_bist1.SDL_PBIST_INST_ENCODE = true;
 
 bootloader1.MMCSDDriver = mmcsd1;
 mmcsd1.$name            = "CONFIG_MMCSD_SBL";

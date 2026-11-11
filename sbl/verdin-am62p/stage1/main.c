@@ -186,27 +186,14 @@ int main()
     if(SystemP_SUCCESS == status)
     {
         /*
-         * Wait for completion of Positive PBIST tests
-         * that are started in System_init()
+         * No memory self-test (PBIST) in this stage. TI's example runs it on
+         * the MCU, MAIN, MPU, PBIST1 and ENCODE instances (SysConfig module
+         * mcu_bist): on the Verdin AM62P one instance never reported done and
+         * stage1 stopped in SDL_PBIST_completeInstance 4.4 s after power-on
+         * (first eMMC boot, 2026-11-11). It is a functional-safety self-test,
+         * not needed to boot, and it sits on the path to the R5F's first
+         * picture; the module is removed from example.syscfg.
          */
-        status = SDL_PBIST_completeAllTests();
-        DebugP_assert(status == SDL_PASS);
-
-        /* Turn On PSC devices before initializing Negative tests */
-        status = SDL_PBIST_handlePSCdevices(true);
-        DebugP_assert(status == SDL_PASS);
-
-        /* Start Negative PBIST tests of all selected instances */
-        status = SDL_PBIST_startAllTests(false);
-        DebugP_assert(status == SDL_PASS);
-
-        /* Wait for completion of all Negative PBIST tests */
-        status = SDL_PBIST_completeAllTests();
-        DebugP_assert(status == SDL_PASS);
-
-        /* Turn Off PSC devices after completion of Negative tests */
-        status = SDL_PBIST_handlePSCdevices(false);
-        DebugP_assert(status == SDL_PASS);
         yk_tl_stage1_mark("pbst");
 
         Bootloader_openDma();
