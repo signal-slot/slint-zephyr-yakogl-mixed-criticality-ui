@@ -186,12 +186,22 @@ static int panel_enable(const struct device *dev)
 	i2c_reg_read_byte_dt(&c->i2c, REG_IRQ_STAT, &st);
 	w8(c, REG_IRQ_STAT, st); /* clear errors from initialization */
 	d->on = true;
-	if (c->backlight.port) {
+	if (IS_ENABLED(CONFIG_MCUI_PANEL_SN65DSI83_BACKLIGHT_AT_INIT) && c->backlight.port) {
 		gpio_pin_set_dt(&c->backlight, 1);
 	}
 	LOG_INF("SN65DSI83 up: lvds range %u, dsi range %u, div %u, fmt 0x%02x", r.lvds_clk_range,
 		r.dsi_clk_range, r.dsi_clk_div, r.lvds_fmt);
 	return 0;
+}
+
+int panel_sn65dsi83_backlight(const struct device *dev, bool on)
+{
+	const struct panel_cfg *c = dev->config;
+
+	if (!c->backlight.port) {
+		return -ENOTSUP;
+	}
+	return gpio_pin_set_dt(&c->backlight, on ? 1 : 0);
 }
 
 /* Poll link status once video is running; nonzero = errors (CRC, sync, PLL unlock...). */

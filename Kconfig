@@ -99,6 +99,13 @@ if MCUI_PANEL_SN65DSI83
 config MCUI_PANEL_SN65DSI83_INIT_PRIORITY
 	int "Init priority"
 	default 90
+config MCUI_PANEL_SN65DSI83_BACKLIGHT_AT_INIT
+	bool "Switch the backlight on as soon as the bridge is up"
+	default y
+	help
+	  With n the panel stays dark after the driver's init, with the bridge
+	  and the link running, until panel_sn65dsi83_backlight() is called:
+	  for a firmware that chooses the first picture the panel shows.
 module = MCUI_PANEL
 module-str = panel
 source "subsys/logging/Kconfig.template.log_config"
