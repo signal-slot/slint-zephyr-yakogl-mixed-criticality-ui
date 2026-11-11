@@ -94,7 +94,6 @@ int main(void)
 	uint64_t now = (uint64_t)k_uptime_get();
 #if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
 	int64_t next_render = 0;
-	int64_t next_touch = 0;
 #endif
 	uint32_t ticks = 0;
 
@@ -158,16 +157,6 @@ int main(void)
 		 */
 		if (ticks == 20) {
 			mcui_tisci_report_refusals();
-		}
-#endif
-#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
-		/* The touch controller sits on the panel, so it is polled only where
-		 * the panel is driven; display_hw.c is the only definition of
-		 * fw_touch_poll() and is built with the DSS display.
-		 */
-		if ((int64_t)now >= next_touch) {
-			fw_touch_poll();
-			next_touch = (int64_t)now + 30;
 		}
 #endif
 

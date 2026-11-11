@@ -77,8 +77,6 @@ int fw_display_slint_render_background(uint32_t *buf, uint32_t stride_px);
  * message the Slint crate logs, a panic included (its length). Weak no-op. */
 void fw_display_slint_distress(bool alloc_failed, size_t size);
 uint32_t fw_display_render_deferred(void);
-/* Poll the touch controller (I2C) and forward events to the A53. */
-void fw_touch_poll(void);
 void fw_display_on_frame(const struct cluster_frame *f);
 void fw_display_stats(uint32_t *safety_frames, struct am62p_dss_stats *dss_stats,
 		      struct cluster_frame *frame);

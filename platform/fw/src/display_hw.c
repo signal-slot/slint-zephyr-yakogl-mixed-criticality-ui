@@ -286,7 +286,7 @@ static const struct i2c_dt_spec touch_i2c = I2C_DT_SPEC_GET(DT_CHOSEN(zephyr_tou
 static bool touch_down;
 static uint8_t down_polls; /* consecutive polls that read "touched" */
 
-void fw_touch_poll(void)
+static void fw_touch_poll(void)
 {
 	uint8_t buf[8];
 
@@ -330,6 +330,25 @@ void fw_touch_poll(void)
 		fw_link_send_touch(&t);
 	}
 }
-#else
-void fw_touch_poll(void) {}
+
+/* The controller is polled every 30 ms on a thread of its own, below the main
+ * thread.  It was polled from the main loop, and the bus driver does not
+ * sleep: Zephyr's i2c_omap.c spins on the status register until the transfer
+ * ends or 1 s has passed, and for up to 100 ms before and after it while the
+ * bus is busy.  A controller that holds the bus held the model, the safety
+ * layer and the watchdog feed with it.  Down here a slow transfer costs the
+ * touch, and the shell below it, nothing else.
+ */
+static void touch_thread(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+	for (;;) {
+		fw_touch_poll();
+		k_sleep(K_MSEC(30));
+	}
+}
+
+K_THREAD_DEFINE(fw_touch_tid, 2048, touch_thread, NULL, NULL, NULL, K_PRIO_PREEMPT(2), 0, 0);
 #endif
