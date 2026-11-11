@@ -203,10 +203,15 @@ class Link:
         got = bytearray()
         n = 1
         text = bytearray()  # what the board prints while we wait (its log lines)
+        next_c = 0.0
         while time.monotonic() < end:
-            if n == 1:
+            # ask with 'C' at most once in 3 s: one per received byte (as before
+            # 2026-11-11) flooded the board's transmit handshake as soon as the
+            # SBL printed a log line before its status, and the status was lost
+            if n == 1 and time.monotonic() >= next_c:
                 self.p.write(b'C')
-            c = self.getc(3)
+                next_c = time.monotonic() + 3.0
+            c = self.getc(0.5)
             if c is None:
                 continue
             if c >= 0x20 or c in (0x0A, 0x0D):

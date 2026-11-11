@@ -200,6 +200,8 @@ def main():
             d = b.receive()
             got.append(d)
             time.sleep(1.5)  # "load and authenticate"
+            # the instrumented SBL prints progress lines before its status
+            b.out(b'[YKLD] parsed: status 0, cores 0x1\r\n[YKLD] a53: request 0; set clock 1250000000 Hz\r\n')
             status.append(b.transmit((0x53554343).to_bytes(4, 'little')))
         eoft = b.receive()
         got.append(eoft)
