@@ -41,6 +41,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "verdin_board.h"
+#include "yk_boot_timeline.h"
 #include "yk_boot_timeline_api.h"
 
 /*
@@ -49,9 +50,10 @@
  * 2026):
  *   - the A53 starts at the part's rate (verdin_a53_clock_hz(): 1.25 GHz, or
  *     1.0 GHz on speed grade O) instead of the SDK default 1.4 GHz;
- *   - boot timeline points (common/yk_boot_timeline.h); the profile and the
- *     timeline are printed after the MCU R5F runs and before the A53 starts,
- *     or not at all with YK_SBL_QUIET;
+ *   - boot timeline points (common/yk_boot_timeline.h); the timeline is
+ *     printed after the MCU R5F runs and before the A53 starts (five lines;
+ *     TI's profile before it only with YK_SBL_PROFILE), or not at all with
+ *     YK_SBL_QUIET: the A53 waits for every line;
  *   - the eMMC reads the partition the ROM booted from (SDK patch 0001).
  */
 
@@ -122,6 +124,40 @@ void App_driversClose()
     gUartHandle[CONFIG_UART_SBL] = NULL;
 }
 
+#if !defined(YK_SBL_QUIET)
+/* The boot timeline (common/yk_boot_timeline.h), four points a line,
+ * microseconds since stage1's first instruction. The report is printed
+ * between the A53's load and its start, and a line a point (yk_tl_print, with
+ * TI's profile before it) held the A53 back 120 ms on the 115200 Bd console
+ * (power-on boot, 2026-11-11). The last line relates the GTC to these times,
+ * for the cores that stamp the GTC later (the A53 Supervisor's "[YKTL] a53"
+ * lines are GTC microseconds).
+ */
+static void App_printTimeline(void)
+{
+    volatile YkBootTimeline *t = YK_TL;
+    uint32_t i;
+
+    if (yk_tl_valid() == 0)
+    {
+        DebugP_log("[YKTL] no timeline record at 0x%08x\r\n", YK_TL_ADDR);
+        return;
+    }
+    for (i = 0u; (i < t->n) && (i < YK_TL_POINTS); i++)
+    {
+        DebugP_log("%s%c%c%c%c %u%s", ((i % 4u) == 0u) ? "[YKTL] " : " ",
+            t->p[i].tag[0], t->p[i].tag[1], t->p[i].tag[2], t->p[i].tag[3], t->p[i].us,
+            (((i % 4u) == 3u) || ((i + 1u) == t->n) || ((i + 1u) == YK_TL_POINTS)) ? "\r\n" : "");
+    }
+    {
+        int32_t off = (int32_t)t->ref_us - (int32_t)(t->ref_gtc / (t->gtc_hz / 1000000u));
+
+        DebugP_log("[YKTL] us since stage1 entry = GTC us %c %u (GTC %u Hz)\r\n",
+            (off < 0) ? '-' : '+', (uint32_t)((off < 0) ? -off : off), t->gtc_hz);
+    }
+}
+#endif
+
 void App_printBootloaderLogs()
 {
     Bootloader_profileUpdateAppimageSize(gImageSize);
@@ -134,10 +170,12 @@ void App_printBootloaderLogs()
     /* Print SBL log as Linux prints log to the same UART port */
     DebugP_log("\r\n[YKSBL] Verdin AM62P SBL stage2 (" __DATE__ " " __TIME__ "), A53 at %u Hz (grade %c)\r\n",
         verdin_a53_clock_hz(), verdin_speed_grade());
+#if defined(YK_SBL_PROFILE)
+    /* TI's profile: sixteen lines, about 60 ms of the A53's start at 115200 Bd.
+     * The timeline below has the same steps. */
     Bootloader_profilePrintProfileLog();
-    yk_tl_print();
-    DebugP_log("Image loading done, switching to application ...\r\n");
-    DebugP_log("Starting linux and RTOS/Baremetal applications\r\n");
+#endif
+    App_printTimeline();
     UART_flushTxFifo(gUartHandle[CONFIG_UART_SBL]);
 #endif
 

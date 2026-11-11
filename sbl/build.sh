@@ -5,7 +5,7 @@
 #
 #   sbl/build.sh <work directory> --r5f-elf <MCU R5F zephyr.elf>
 #                (--loader-elf <boot_stage2 zephyr.elf> | --loader-fit <u-boot.img>[@offset])
-#                [--quiet]
+#                [--quiet | --profile]
 #
 # Into <work>/out:
 #   tiboot3.hs_fs.bin           stage1 + TIFS + board configuration (ROM image)
@@ -19,11 +19,13 @@
 #   readback.txt, SHA256SUMS    every image read back (sbl/tools/k3image.py)
 #
 # --quiet builds stage2 without its UART report (YK_SBL_QUIET); the boot
-# timeline record is written either way.
+# timeline record is written either way. --profile adds TI's boot profile
+# (sixteen [KPI] lines) to the report (YK_SBL_PROFILE): the A53 starts after
+# the report, about 60 ms later for them.
 set -euo pipefail
 
 SBL=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-WORK=$(cd "${1:?usage: $0 <work directory> --r5f-elf ELF (--loader-elf ELF | --loader-fit FIT[@off]) [--quiet]}" && pwd -P)
+WORK=$(cd "${1:?usage: $0 <work directory> --r5f-elf ELF (--loader-elf ELF | --loader-fit FIT[@off]) [--quiet | --profile]}" && pwd -P)
 shift
 R5F_ELF= LOADER_ELF= LOADER_FIT= QUIET=
 while [ $# -gt 0 ]; do
@@ -32,6 +34,7 @@ while [ $# -gt 0 ]; do
 	--loader-elf) LOADER_ELF=$(realpath "$2"); shift 2 ;;
 	--loader-fit) LOADER_FIT=$2; shift 2 ;;
 	--quiet) QUIET=-DYK_SBL_QUIET; shift ;;
+	--profile) QUIET=-DYK_SBL_PROFILE; shift ;;
 	*) echo "build.sh: unknown argument $1" >&2; exit 2 ;;
 	esac
 done
