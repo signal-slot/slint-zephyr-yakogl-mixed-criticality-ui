@@ -41,6 +41,7 @@
 #include <drivers/gtc.h>
 #include <drivers/bootloader/bootloader_xmodem.h>
 #include <drivers/bootloader/bootloader_buf_io.h>
+#include <drivers/bootloader/bootloader_rprc.h> /* Bootloader_rprcImageLoad, for the [YKLD] steps */
 #include <drivers/device_manager/sciclient.h>
 #include "verdin_board.h"
 
@@ -96,6 +97,8 @@ int32_t App_loadImages(Bootloader_LoadImageParams *bootLoadParams)
         bootConfig = (Bootloader_Config *)bootLoadParams->bootHandle;
         bootConfig->coresPresentMap = 0;
         status = Bootloader_parseMultiCoreAppImage(bootLoadParams->bootHandle, &bootLoadParams->bootImageInfo);
+        /* progress on UART0 (the console the sender reads between transfers): where a load stops */
+        DebugP_log("[YKLD] parsed: status %d, cores 0x%x\r\n", status, bootConfig->coresPresentMap);
 
         /* Load CPUs */
         if((status == SystemP_SUCCESS) && Bootloader_isCorePresent(bootLoadParams->bootHandle, CSL_CORE_ID_MCU_R5FSS0_0))
@@ -123,7 +126,23 @@ int32_t App_loadImages(Bootloader_LoadImageParams *bootLoadParams)
 		{
 			(&bootLoadParams->bootImageInfo)->cpuInfo[CSL_CORE_ID_A53SS0_0].clkHz = verdin_a53_clock_hz();
 			Bootloader_profileAddCore(CSL_CORE_ID_A53SS0_0);
-            status = Bootloader_loadCpu(bootLoadParams->bootHandle, &((&bootLoadParams->bootImageInfo)->cpuInfo[CSL_CORE_ID_A53SS0_0]));
+            /* the same steps as Bootloader_loadCpu (bootloader_rprc.c), one line before each */
+            DebugP_log("[YKLD] a53: request\r\n");
+            status = Bootloader_socCpuRequest(CSL_CORE_ID_A53SS0_0);
+            DebugP_log("[YKLD] a53: request %d; set clock %u Hz\r\n", status,
+                       (&bootLoadParams->bootImageInfo)->cpuInfo[CSL_CORE_ID_A53SS0_0].clkHz);
+            status = Bootloader_socCpuSetClock(CSL_CORE_ID_A53SS0_0, (&bootLoadParams->bootImageInfo)->cpuInfo[CSL_CORE_ID_A53SS0_0].clkHz);
+            DebugP_log("[YKLD] a53: set clock %d; power on\r\n", status);
+            if(SystemP_SUCCESS == status)
+            {
+                status = Bootloader_socCpuPowerOnReset(CSL_CORE_ID_A53SS0_0, ((Bootloader_Config *)bootLoadParams->bootHandle)->socCoreOpMode);
+                DebugP_log("[YKLD] a53: power on %d; rprc load\r\n", status);
+            }
+            if(SystemP_SUCCESS == status)
+            {
+                status = Bootloader_rprcImageLoad(bootLoadParams->bootHandle, &((&bootLoadParams->bootImageInfo)->cpuInfo[CSL_CORE_ID_A53SS0_0]));
+                DebugP_log("[YKLD] a53: rprc load %d\r\n", status);
+            }
             if(status == SystemP_SUCCESS)
             {
                 Bootloader_profileAddProfilePoint("A53 Image Load");

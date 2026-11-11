@@ -190,12 +190,19 @@ class Link:
         end = time.monotonic() + timeout
         got = bytearray()
         n = 1
+        text = bytearray()  # what the board prints while we wait (its log lines)
         while time.monotonic() < end:
             if n == 1:
                 self.p.write(b'C')
             c = self.getc(3)
             if c is None:
                 continue
+            if c >= 0x20 or c in (0x0A, 0x0D):
+                text.append(c)
+                if c == 0x0A:
+                    sys.stdout.write('  board: ' + text.decode('latin-1'))
+                    sys.stdout.flush()
+                    text.clear()
             if c == SOH:
                 body = bytearray()
                 for _ in range(128 + 4):
@@ -216,6 +223,8 @@ class Link:
                 if got:
                     w, = struct.unpack('<I', bytes(got[:4]))
                     return STATUS.get(w, f'0x{w:08x}')
+        if text:
+            sys.stdout.write('  board: ' + text.decode('latin-1') + '\n')
         raise SystemExit('uart-send: no status from the board')
 
 
