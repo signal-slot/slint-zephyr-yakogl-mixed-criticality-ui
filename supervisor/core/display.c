@@ -141,11 +141,13 @@ static bool composite(void)
 		stats.composited_frames++;
 		return true;
 	}
-	/* Not up yet (its first frame is about two seconds away): nothing of
-	 * the A53 on the panel, only the safety layer. The application's own
-	 * software-drawn picture is not the product's picture in this
-	 * configuration: it showed for those two seconds, a third cluster
-	 * between the R5F's and the rich UI's (owner, 2026-11-08). */
+	/* Not up yet (its first frame is about a second away): nothing of
+	 * the A53 on the panel, only the safety layer, which stays opaque
+	 * until the R5F has a rich-UI frame on its plane (platform/fw/src/
+	 * display_hw.c). The application's own software-drawn picture is not
+	 * the product's picture in this configuration: it showed until the
+	 * rich UI came, a third cluster between the R5F's and the rich UI's
+	 * (owner, 2026-11-08). */
 	app = NULL;
 #endif
 #if defined(CONFIG_MCUI_LINK_IPM)
@@ -274,6 +276,10 @@ static void comp_thread_fn(void *a, void *b, void *c)
 void display_vsync_notify(uint32_t app_seq_shown)
 {
 #if defined(CONFIG_MCUI_LINK_IPM)
+	sup_timeline_mark(SUP_TL_VSYNC);
+	if (app_seq_shown != 0U) {
+		sup_timeline_mark(SUP_TL_SHOWN);
+	}
 	hw_seq_shown = app_seq_shown;
 #else
 	ARG_UNUSED(app_seq_shown);

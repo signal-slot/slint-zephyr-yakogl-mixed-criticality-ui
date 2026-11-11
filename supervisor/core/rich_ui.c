@@ -469,6 +469,9 @@ static void send_frame(int buf, bool alive)
 	}
 	platform_link_send_frame(&f);
 	R.plane_on = alive;
+	if (alive) {
+		sup_timeline_mark(SUP_TL_SENT);
+	}
 }
 
 /* A buffer the display no longer holds and the GPU is not writing. */
@@ -534,15 +537,18 @@ static void ui_thread_fn(void *a, void *b, void *c)
 	ARG_UNUSED(c);
 	int rc;
 
+	sup_timeline_mark(SUP_TL_UI_THREAD);
 	sys_heap_init(&s_ui_heap, s_ui_heap_mem, sizeof(s_ui_heap_mem));
 	if (egl_setup() != 0) {
 		return;
 	}
+	sup_timeline_mark(SUP_TL_EGL);
 	/* First frame: builds the component (the car at rest, at Slint clock 0),
 	 * sets the scene and the values the R5F has published so far, and draws
 	 * once, every animation finished (and proves the whole stack). */
 	rc = rich_ui_slint_init(get_proc, UI_W, UI_H);
 	if (rc == 0) {
+		sup_timeline_mark(SUP_TL_BUILT);
 		set_state();
 		rc = rich_ui_slint_render(get_proc, UI_W, UI_H, RICH_UI_FIRST_CLOCK_MS);
 	}
@@ -550,10 +556,26 @@ static void ui_thread_fn(void *a, void *b, void *c)
 		LOG_ERR("first Slint frame failed: %d (GL error 0x%x)", rc, glGetError());
 		return;
 	}
+	sup_timeline_mark(SUP_TL_RENDERED);
 	eglSwapBuffers(R.dpy, R.surf[0]);
 	glFinish();
+	sup_timeline_mark(SUP_TL_GPU_DONE);
 	R.t0_ms = k_uptime_get();
 	R.active = true;
+	/* Frame 1 is a whole picture with the R5F's values in it and the GPU has
+	 * finished it: it goes to the R5F now. Left for the loop below to draw
+	 * again, the panel waited three more vsyncs for the same picture (one
+	 * for the loop's first wake-up, one for its render, one for the
+	 * hand-over at the start of the next period).
+	 */
+	{
+		const struct app_slot *s = display_get_focus();
+
+		if (s != NULL && s->state == CLUSTER_APP_RUNNING) {
+			s_app_alive = true;
+			send_frame(0, true);
+		}
+	}
 	LOG_INF("rich UI up: Slint %s %ux%u XRGB8888, %u KiB heap",
 		R.scene == RICH_UI_SCENE_MEDICAL ? "medical monitor" : "meter cluster", UI_W, UI_H,
 		(unsigned)CONFIG_MCUI_RICH_UI_HEAP_KB);

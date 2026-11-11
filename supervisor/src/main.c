@@ -25,6 +25,7 @@ uint32_t supervisor_heartbeat_counter(void)
 
 int main(void)
 {
+	sup_timeline_mark(SUP_TL_MAIN);
 	LOG_INF("A53 Supervisor, ABI %u.%u, %s", CLUSTER_ABI_MAJOR, CLUSTER_ABI_MINOR,
 		CONFIG_BOARD_TARGET);
 
@@ -58,10 +59,13 @@ int main(void)
 		}
 	}
 
+	sup_timeline_mark(SUP_TL_APP);
 	sup_state = CLUSTER_SUP_RUNNING;
 
 	for (;;) {
 		bool degraded = false;
+
+		sup_timeline_report();
 
 		for (int i = 0; i < MCUI_MAX_APPS; i++) {
 			if (app_slot_get(i)->state == CLUSTER_APP_CRASH_LOOP) {

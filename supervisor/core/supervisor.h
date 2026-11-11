@@ -143,6 +143,27 @@ void app_runtime_stats(struct app_runtime_stats *out);
 extern const struct mcui_trusted_key mcui_trusted_keys[];
 extern const size_t mcui_trusted_keys_count;
 
+/* ---- start-up timeline (timeline.c) ---- */
+enum sup_tl {
+	SUP_TL_ENTRY,     /* the image's first init call (PRE_KERNEL_1): .bss zeroed, MMU on */
+	SUP_TL_KERNEL,    /* the kernel and every driver are up (APPLICATION) */
+	SUP_TL_MAIN,      /* main() */
+	SUP_TL_APP,       /* the autostart application runs */
+	SUP_TL_UI_THREAD, /* the rich UI thread runs */
+	SUP_TL_EGL,       /* EGL, the context and the scan-out surfaces */
+	SUP_TL_BUILT,     /* Slint's component and renderer (its shader programs) built */
+	SUP_TL_RENDERED,  /* frame 1 recorded by the CPU side */
+	SUP_TL_GPU_DONE,  /* frame 1 finished by the GPU */
+	SUP_TL_SENT,      /* the first frame handed to the R5F */
+	SUP_TL_VSYNC,     /* the first vsync report from the R5F */
+	SUP_TL_SHOWN,     /* the R5F reports a frame of ours latched on its plane */
+	SUP_TL_COUNT,
+};
+/* Stamp a step the first time it is reached; any thread. */
+void sup_timeline_mark(enum sup_tl point);
+/* Print the stamps once the first frame is shown; called from main()'s loop. */
+void sup_timeline_report(void);
+
 /* ---- platform link (link_sim.c / link_ipm.c) ---- */
 int platform_link_init(void);
 void platform_link_send_heartbeat(uint32_t counter, uint32_t sup_state);

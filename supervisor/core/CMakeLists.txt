@@ -14,6 +14,7 @@ target_sources(app PRIVATE
   ${CMAKE_CURRENT_LIST_DIR}/keys.c
   ${CMAKE_CURRENT_LIST_DIR}/gpu_service.c
   ${CMAKE_CURRENT_LIST_DIR}/display.c
+  ${CMAKE_CURRENT_LIST_DIR}/timeline.c
 )
 target_sources_ifdef(CONFIG_MCUI_SHELL app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/shell.c)
 # GPU service on the real GPU when the yakogl modules are in the build: the
