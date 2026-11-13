@@ -30,6 +30,7 @@
  *  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "ti_drivers_config.h"
@@ -38,6 +39,8 @@
 #include <drivers/device_manager/sciclient.h>
 #include <drivers/bootloader.h>
 #include <kernel/dpl/CacheP.h>
+#include <drivers/hw_include/hw_types.h>
+#include <drivers/hw_include/cslr_soc.h>
 #include "FreeRTOS.h"
 #include "task.h"
 #include "verdin_board.h"
@@ -50,10 +53,13 @@
  * 2026):
  *   - the A53 starts at the part's rate (verdin_a53_clock_hz(): 1.25 GHz, or
  *     1.0 GHz on speed grade O) instead of the SDK default 1.4 GHz;
- *   - boot timeline points (common/yk_boot_timeline.h); the timeline is
- *     printed after the MCU R5F runs and before the A53 starts (five lines;
- *     TI's profile before it only with YK_SBL_PROFILE), or not at all with
- *     YK_SBL_QUIET: the A53 waits for every line;
+ *   - boot timeline points (common/yk_boot_timeline.h). The report (a
+ *     banner and six lines) is written to the A53's console
+ *     YK_SBL_REPORT_DELAY_MS after the A53 has been started, so the A53 does
+ *     not wait for it: printed before the start, as until 2026-11-12, it
+ *     held the A53 back 29 ms at 115200 Bd. With YK_SBL_PROFILE the report
+ *     and TI's profile are printed before the start as before; with
+ *     YK_SBL_QUIET nothing is printed;
  *   - the eMMC reads the partition the ROM booted from (SDK patch 0001).
  */
 
@@ -124,36 +130,89 @@ void App_driversClose()
     gUartHandle[CONFIG_UART_SBL] = NULL;
 }
 
+/* Stage2's points after the record's thirteen are taken (microseconds since
+ * stage1 entry): the A53's images loaded, its start asked for, and the
+ * start call back. */
+static uint32_t gYkA53LoadedUs, gYkA53RunUs, gYkA53StartedUs;
+
 #if !defined(YK_SBL_QUIET)
+#if !defined(YK_SBL_REPORT_DELAY_MS)
+#define YK_SBL_REPORT_DELAY_MS (2000u)
+#endif
+
+/* The report's characters. Before the A53 starts they go through the SBL's
+ * UART driver; after it the UART is the A53's (its driver has set it up and
+ * this stage has closed its own), so they are written to the transmit
+ * register when the transmitter is empty and nothing else of the UART is
+ * touched. This task has the highest priority and the device manager's
+ * tasks serve the other cores by then: it sleeps a tick while the
+ * transmitter is busy instead of spinning (a character a tick, the report
+ * takes about 0.4 s). A UART that stays busy for a second loses the rest of
+ * the report, not the task. */
+static uint32_t gYkReportRaw;
+
+static void App_reportPuts(const char *s)
+{
+    if (gYkReportRaw == 0u)
+    {
+        DebugP_log("%s", s);
+        return;
+    }
+    for (; *s != '\0'; s++)
+    {
+        uint32_t ticks = 1000u;
+
+        while (((HW_RD_REG32(CSL_UART0_BASE + 0x14u) & 0x20u) == 0u) && (ticks != 0u))
+        {
+            vTaskDelay(1);
+            ticks--;
+        }
+        if (ticks == 0u)
+        {
+            return;
+        }
+        HW_WR_REG32(CSL_UART0_BASE + 0x00u, (uint32_t)(uint8_t)*s);
+    }
+}
+
 /* The boot timeline (common/yk_boot_timeline.h), four points a line,
- * microseconds since stage1's first instruction. The report is printed
- * between the A53's load and its start, and a line a point (yk_tl_print, with
- * TI's profile before it) held the A53 back 120 ms on the 115200 Bd console
- * (power-on boot, 2026-11-11). The last line relates the GTC to these times,
- * for the cores that stamp the GTC later (the A53 Supervisor's "[YKTL] a53"
- * lines are GTC microseconds).
+ * microseconds since stage1's first instruction. A line a point (yk_tl_print,
+ * with TI's profile before it) held the A53 back 120 ms on the 115200 Bd
+ * console (power-on boot, 2026-11-11). The last line relates the GTC to these
+ * times, for the cores that stamp the GTC later (the A53 loader's "bs2:" line
+ * and the Supervisor's "[YKTL] a53" lines are GTC microseconds).
  */
 static void App_printTimeline(void)
 {
+    static char line[96];
     volatile YkBootTimeline *t = YK_TL;
     uint32_t i;
 
+    (void)snprintf(line, sizeof(line), "\r\n[YKSBL] Verdin AM62P SBL stage2 (" __DATE__ " " __TIME__ "), A53 at %u Hz (grade %c)\r\n",
+        (unsigned)verdin_a53_clock_hz(), verdin_speed_grade());
+    App_reportPuts(line);
     if (yk_tl_valid() == 0)
     {
-        DebugP_log("[YKTL] no timeline record at 0x%08x\r\n", YK_TL_ADDR);
+        (void)snprintf(line, sizeof(line), "[YKTL] no timeline record at 0x%08x\r\n", (unsigned)YK_TL_ADDR);
+        App_reportPuts(line);
         return;
     }
     for (i = 0u; (i < t->n) && (i < YK_TL_POINTS); i++)
     {
-        DebugP_log("%s%c%c%c%c %u%s", ((i % 4u) == 0u) ? "[YKTL] " : " ",
-            t->p[i].tag[0], t->p[i].tag[1], t->p[i].tag[2], t->p[i].tag[3], t->p[i].us,
+        (void)snprintf(line, sizeof(line), "%s%c%c%c%c %u%s", ((i % 4u) == 0u) ? "[YKTL] " : " ",
+            t->p[i].tag[0], t->p[i].tag[1], t->p[i].tag[2], t->p[i].tag[3], (unsigned)t->p[i].us,
             (((i % 4u) == 3u) || ((i + 1u) == t->n) || ((i + 1u) == YK_TL_POINTS)) ? "\r\n" : "");
+        App_reportPuts(line);
     }
+    (void)snprintf(line, sizeof(line), "[YKTL] a53l %u a53r %u a53s %u\r\n",
+        (unsigned)gYkA53LoadedUs, (unsigned)gYkA53RunUs, (unsigned)gYkA53StartedUs);
+    App_reportPuts(line);
     {
         int32_t off = (int32_t)t->ref_us - (int32_t)(t->ref_gtc / (t->gtc_hz / 1000000u));
 
-        DebugP_log("[YKTL] us since stage1 entry = GTC us %c %u (GTC %u Hz)\r\n",
-            (off < 0) ? '-' : '+', (uint32_t)((off < 0) ? -off : off), t->gtc_hz);
+        (void)snprintf(line, sizeof(line), "[YKTL] us since stage1 entry = GTC us %c %u (GTC %u Hz)\r\n",
+            (off < 0) ? '-' : '+', (unsigned)((off < 0) ? -off : off), (unsigned)t->gtc_hz);
+        App_reportPuts(line);
     }
 }
 #endif
@@ -163,18 +222,13 @@ void App_printBootloaderLogs()
     Bootloader_profileUpdateAppimageSize(gImageSize);
     Bootloader_profileUpdateMediaAndClk(BOOTLOADER_MEDIA_EMMC, MMCSD_getInputClk(gMmcsdHandle[CONFIG_MMCSD_SBL]));
 
-#if !defined(YK_SBL_QUIET)
+#if defined(YK_SBL_PROFILE) && !defined(YK_SBL_QUIET)
     /* Use CONFIG_UART_SBL (UART0) for SBL logs */
     DebugP_uartSetDrvIndex(CONFIG_UART_SBL);
 
-    /* Print SBL log as Linux prints log to the same UART port */
-    DebugP_log("\r\n[YKSBL] Verdin AM62P SBL stage2 (" __DATE__ " " __TIME__ "), A53 at %u Hz (grade %c)\r\n",
-        verdin_a53_clock_hz(), verdin_speed_grade());
-#if defined(YK_SBL_PROFILE)
     /* TI's profile: sixteen lines, about 60 ms of the A53's start at 115200 Bd.
      * The timeline below has the same steps. */
     Bootloader_profilePrintProfileLog();
-#endif
     App_printTimeline();
     UART_flushTxFifo(gUartHandle[CONFIG_UART_SBL]);
 #endif
@@ -258,7 +312,7 @@ void App_loadAndRunImages(Bootloader_LoadImageParams *bootLoadParams)
             if(status == SystemP_SUCCESS)
             {
                 Bootloader_profileAddProfilePoint("A53 Image Load");
-                yk_tl_mark("a53l");
+                gYkA53LoadedUs = yk_tl_now();
                 gImageSize += Bootloader_getMulticoreImageSize(bootLoadParams->bootHandle);
 
                 App_printBootloaderLogs();
@@ -267,7 +321,9 @@ void App_loadAndRunImages(Bootloader_LoadImageParams *bootLoadParams)
                 /* Unlock all the control MMRs. Linux/U-boot expects all the MMRs to be unlocked */
                 SOC_unlockAllMMR();
 
+                gYkA53RunUs = yk_tl_now();
                 status += Bootloader_runCpu(bootLoadParams->bootHandle, &((&bootLoadParams->bootImageInfo)->cpuInfo[CSL_CORE_ID_A53SS0_0]));
+                gYkA53StartedUs = yk_tl_now();
             }
 
             if(status == SystemP_FAILURE)
@@ -323,6 +379,13 @@ void sbl_stage2_main(void * args)
     {
         App_bootMultipleCoreEMMC();
     }
+
+#if !defined(YK_SBL_QUIET) && !defined(YK_SBL_PROFILE)
+    /* The report, once the A53's own first lines are out. */
+    vTaskDelay(pdMS_TO_TICKS(YK_SBL_REPORT_DELAY_MS));
+    gYkReportRaw = 1u;
+    App_printTimeline();
+#endif
 
     vTaskDelete(NULL);
 }

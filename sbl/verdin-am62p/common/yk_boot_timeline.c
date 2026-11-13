@@ -21,6 +21,7 @@ void yk_tl_stage1_mark(const char tag[4]) { (void)tag; }
 void yk_tl_stage1_handoff(void) {}
 int32_t yk_tl_valid(void) { return 0; }
 void yk_tl_mark(const char tag[4]) { (void)tag; }
+uint32_t yk_tl_now(void) { return 0u; }
 void yk_tl_print(void) {}
 #else
 
@@ -99,14 +100,20 @@ int32_t yk_tl_valid(void)
 	return ((t->magic == YK_TL_MAGIC) && (t->ref_gtc != 0u) && (t->gtc_hz >= 1000000u)) ? 1 : 0;
 }
 
-void yk_tl_mark(const char tag[4])
+uint32_t yk_tl_now(void)
 {
 	volatile YkBootTimeline *t = YK_TL;
 
-	if (yk_tl_valid() != 0) {
-		uint64_t d = gtc_now() - t->ref_gtc;
+	if (yk_tl_valid() == 0) {
+		return 0u;
+	}
+	return t->ref_us + (uint32_t)((gtc_now() - t->ref_gtc) / (t->gtc_hz / 1000000u));
+}
 
-		add(tag, t->ref_us + (uint32_t)(d / (t->gtc_hz / 1000000u)));
+void yk_tl_mark(const char tag[4])
+{
+	if (yk_tl_valid() != 0) {
+		add(tag, yk_tl_now());
 		CacheP_wbInv((void *)YK_TL_ADDR, sizeof(YkBootTimeline), CacheP_TYPE_ALL);
 	}
 }

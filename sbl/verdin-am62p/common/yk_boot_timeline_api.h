@@ -18,6 +18,7 @@ void yk_tl_stage1_handoff(void);   /* last thing before the jump to stage2 */
 /* stage2 and later (GTC based; ignored without a stage1 record) */
 int32_t yk_tl_valid(void);
 void yk_tl_mark(const char tag[4]);
+uint32_t yk_tl_now(void);          /* microseconds since stage1 entry; 0 without a record */
 void yk_tl_print(void);
 
 #endif

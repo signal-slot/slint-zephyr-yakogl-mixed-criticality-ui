@@ -4,7 +4,7 @@
 boot0 (Toradex's, to Torizon) over the A53 console, without the recovery
 button.
 
-  to-boot0.py <port> [--no-reboot] [--seconds N] [--log FILE]
+  to-boot0.py <port> [--no-reboot] [--seconds N] [--word WORD] [--log FILE]
 
 <port> as for uart-send.py: a tty device (set to 115200 8N1 raw here),
 rfc2217://<host>:<port> (needs pyserial) or tcp:<host>:<port>. Take the
@@ -12,15 +12,19 @@ address from the environment, never from a file.
 
 What it does: types `kernel reboot cold` into the Supervisor's shell (unless
 --no-reboot: then reset or power-cycle the board yourself after starting
-this), then sends the byte 'T' every 10 ms. The second-stage loader (yakogl
-driver/samples/zephyr/boot_stage2, BOOT_STAGE2_BOOT0_ON_REQUEST) looks at its
-console while it runs; on a 'T' it writes EXT_CSD PARTITION_CONFIG = 0x48
-(boot0), reads it back and resets the SoC. The 'T's stop the moment the
-loader says it saw one: Toradex's U-Boot is next on this console, and a key
-there stops its autoboot.
+this), then sends the request word every 10 ms. The second-stage loader
+(yakogl driver/samples/zephyr/boot_stage2, BOOT_STAGE2_BOOT0_ON_REQUEST) looks
+at its console while it runs; on the word (BOOT_STAGE2_BOOT0_WORD, the default
+is the one here) it writes EXT_CSD PARTITION_CONFIG = 0x48 (boot0), reads it
+back and resets the SoC. Sending stops the moment the loader says it saw the
+word: Toradex's U-Boot is next on this console, and a key there stops its
+autoboot. It also stops when the loader's own line ("bs2: ...") shows that it
+went on without the word. (The request was a single 'T' until 2026-11-13; a
+serial adapter plugged into a PC was enough to send one.)
 
 Exit status 0 when the loader reported PARTITION_CONFIG ... -> 0x48, 1 when it
-reported a failure, 2 when nothing was seen in time. The console text is
+reported a failure, 2 when nothing was seen in time or the loader went on
+without the word. The console text is
 shown (and logged with --log) for 15 s after the switch.
 
 Back to this chain, in Torizon:
@@ -83,10 +87,13 @@ def main():
     ap.add_argument('--no-reboot', action='store_true',
                     help="do not type 'kernel reboot cold' first")
     ap.add_argument('--seconds', type=float, default=20.0,
-                    help="how long to keep sending 'T' (default 20)")
+                    help="how long to keep sending the word (default 20)")
+    ap.add_argument('--word', default='YK-BOOT0-9E3A71C5',
+                    help="the loader's BOOT_STAGE2_BOOT0_WORD")
     ap.add_argument('--log')
     args = ap.parse_args()
     port = Port(args.port)
+    word = args.word.encode('ascii')
     log = open(args.log, 'ab') if args.log else None
 
     def show(data):
@@ -109,14 +116,18 @@ def main():
     sending = True
     while time.monotonic() < end:
         if sending:
-            port.write(b'T')
+            port.write(word)
         data = port.read(0.01)
         show(data)
         seen = (seen + data)[-4096:]
-        if sending and b"boot_stage2: 'T' on the console" in seen:
+        if sending and b'on the console: eMMC boot partition 1 (boot0)' in seen:
             # the loader has it: not one more byte, U-Boot is next
             sending = False
             end = time.monotonic() + 15.0
+        elif sending and b'bs2: ' in seen:
+            # the loader's line of a normal boot: it went on without the word
+            result = 3
+            break
         if not sending and result == 2:
             if b'-> 0x48 (wanted 0x48)' in seen:
                 result = 0
@@ -124,10 +135,11 @@ def main():
                 result = 1
     sys.stdout.write('\n')
     print({0: "to-boot0: the loader switched the eMMC to boot0 and reset the SoC",
-           1: "to-boot0: the loader saw the 'T' but the switch failed; the board boots the SBL chain",
+           1: "to-boot0: the loader saw the word but the switch failed; the board boots the SBL chain",
            2: "to-boot0: no answer from the loader"
-              if sending else "to-boot0: the loader saw the 'T'; no result line"}[result])
-    return result
+              if sending else "to-boot0: the loader saw the word; no result line",
+           3: "to-boot0: the loader started the SBL chain without seeing the word"}[result])
+    return min(result, 2)
 
 
 if __name__ == '__main__':

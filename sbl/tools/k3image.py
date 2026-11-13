@@ -6,6 +6,7 @@ every image back.
 
   k3image.py bin2elf  --load A [--entry A] <in.bin> <out.elf>
   k3image.py bl33stub --target A <out.bin>
+  k3image.py bl32none <out.bin>
   k3image.py fitextract <fit> <image name> <out.bin> [--offset N] [--strip-ti-cert] [--sha256 H]
   k3image.py fitlist <fit> [--offset N]
   k3image.py elfcheck <elf> --base A    (an A53 image entered at A: its lowest
@@ -427,6 +428,21 @@ def bl33stub(target):
     return struct.pack('<IIQ', ldr_x16_pc8, br_x16, target)
 
 
+# The secure payload (BL32) of a chain that has no use for a trusted OS. TF-A's
+# OP-TEE dispatcher (services/spd/opteed) enters BL32 once at boot and waits
+# for its SMC TEESMC_OPTEED_RETURN_ENTRY_DONE (0xbe000000) with the address of
+# OP-TEE's entry vectors in x1. With x1 = 0 it registers no power-management
+# hook and no interrupt handler ("if (optee_vector_table) {...}",
+# opteed_main.c; the same branch in Toradex's bl31.bin, cbz x21 after the
+# store) and goes on to BL33: TF-A then runs as it does without a trusted OS.
+# An SMC of the trusted-OS range from the normal world must not be made.
+BL32_NONE = struct.pack('<IIII',
+                        0x52B7C000,   # mov  w0, #0xbe000000
+                        0xD2800001,   # mov  x1, #0
+                        0xD4000003,   # smc  #0
+                        0x14000000)   # b    .
+
+
 # --- FIT (U-Boot) --------------------------------------------------------------
 def fdt_nodes(b):
     """{path: {prop: bytes}} of a flattened device tree."""
@@ -587,6 +603,8 @@ def main():
     p.add_argument('--target', type=lambda x: int(x, 0))
     p.add_argument('--park', action='store_true', help='wfi; b .-4 in place of the jump (the A53 parks)')
     p.add_argument('out')
+    p = sp.add_parser('bl32none', help='a BL32 that hands straight back to TF-A (no trusted OS)')
+    p.add_argument('out')
     p = sp.add_parser('fitlist')
     p.add_argument('fit')
     p.add_argument('--offset', type=lambda x: int(x, 0), default=0)
@@ -640,6 +658,9 @@ def main():
                 die('bl33stub: give --target or --park')
             with open(a.out, 'wb') as f:
                 f.write(A53_PARK if a.park else bl33stub(a.target))
+        elif a.cmd == 'bl32none':
+            with open(a.out, 'wb') as f:
+                f.write(BL32_NONE)
         elif a.cmd == 'fitlist':
             for n, (data, load, desc) in fit_images(open(a.fit, 'rb').read()[a.offset:]).items():
                 body = strip_ti_cert(data)

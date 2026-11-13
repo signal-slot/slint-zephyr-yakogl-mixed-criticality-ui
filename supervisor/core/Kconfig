@@ -191,6 +191,24 @@ config MCUI_TEXT_GUARD_MAX_KB
 
 endif
 
+config MCUI_BSS_CLEARED_BY_LOADER
+	bool "The loader has cleared .bss (the image does not)"
+	select SKIP_BSS_CLEAR
+	help
+	  Zephyr clears .bss before it switches the MMU and the caches on: the
+	  Supervisor's 46 MB (the GL state tables, the page tables, the frame
+	  copies) go out as uncached 8-byte stores, on the way to the first
+	  frame. yakogl's second-stage loader runs with the caches on and
+	  clears the range while its eMMC transfers run, when the slot
+	  payload asks for it (tools/am62p-mkboot.py stage2img --clear-after
+	  with the bytes from the image's end to __bss_end;
+	  sbl/tools/slot-payload.sh computes them from the ELF).
+
+	  Only for an image that this loader always starts with such a
+	  payload (sbl.conf). Started any other way (kexec, U-Boot, a payload
+	  without --clear-after) the image would run on whatever the RAM
+	  held. A warm reset goes through the loader again.
+
 config MCUI_R5_BOOT
 	bool "Start the MCU R5F platform firmware from the Supervisor via TISCI"
 	depends on TISCI

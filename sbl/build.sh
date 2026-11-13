@@ -5,7 +5,7 @@
 #
 #   sbl/build.sh <work directory> --r5f-elf <MCU R5F zephyr.elf>
 #                (--loader-elf <boot_stage2 zephyr.elf> | --loader-fit <u-boot.img>[@offset])
-#                [--quiet | --profile]
+#                [--quiet | --profile] [--optee]
 #
 # Into <work>/out:
 #   tiboot3.hs_fs.bin           stage1 + TIFS + board configuration (ROM image)
@@ -13,21 +13,27 @@
 #   stage2.appimage.hs_fs       stage2 + DM
 #   uart-sbl.hs_fs.bin          board step B2: UART SBL (XMODEM), loaded over USB DFU
 #   mcu-r5f.appimage.hs_fs      the MCU R5F firmware
-#   linux.appimage.hs_fs        TF-A, OP-TEE, BL33 stub, the loader
+#   linux.appimage.hs_fs        TF-A, BL32 (see --optee), BL33 stub, the loader
 #   linux-park.appimage.hs_fs   board step B2a: TF-A, OP-TEE, BL33 = wfi loop (no loader)
 #   bootpart-sbl-4MiB.bin       eMMC boot1 image (+ bootpart.json manifest)
 #   readback.txt, SHA256SUMS    every image read back (sbl/tools/k3image.py)
 #
-# --quiet builds stage2 without its UART report (YK_SBL_QUIET); the boot
-# timeline record is written either way. --profile adds TI's boot profile
-# (sixteen [KPI] lines) to the report (YK_SBL_PROFILE): the A53 starts after
-# the report, about 60 ms later for them.
+# stage2 writes its report to the A53's console two seconds after it started
+# the A53. --quiet builds stage2 without the report (YK_SBL_QUIET); the boot
+# timeline record is written either way. --profile prints the report with
+# TI's boot profile (sixteen [KPI] lines) before the A53 starts
+# (YK_SBL_PROFILE): about 90 ms later for the A53.
+#
+# BL32 is a four-instruction image that hands straight back to TF-A
+# (k3image.py bl32none): the Supervisor makes no trusted-OS call, and OP-TEE's
+# start is on the A53's way to its first frame. --optee puts Toradex's OP-TEE
+# there, as the chain had it until 2026-11-12.
 set -euo pipefail
 
 SBL=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-WORK=$(cd "${1:?usage: $0 <work directory> --r5f-elf ELF (--loader-elf ELF | --loader-fit FIT[@off]) [--quiet | --profile]}" && pwd -P)
+WORK=$(cd "${1:?usage: $0 <work directory> --r5f-elf ELF (--loader-elf ELF | --loader-fit FIT[@off]) [--quiet | --profile] [--optee]}" && pwd -P)
 shift
-R5F_ELF= LOADER_ELF= LOADER_FIT= QUIET=
+R5F_ELF= LOADER_ELF= LOADER_FIT= QUIET= OPTEE=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--r5f-elf) R5F_ELF=$(realpath "$2"); shift 2 ;;
@@ -35,6 +41,7 @@ while [ $# -gt 0 ]; do
 	--loader-fit) LOADER_FIT=$2; shift 2 ;;
 	--quiet) QUIET=-DYK_SBL_QUIET; shift ;;
 	--profile) QUIET=-DYK_SBL_PROFILE; shift ;;
+	--optee) OPTEE=1; shift ;;
 	*) echo "build.sh: unknown argument $1" >&2; exit 2 ;;
 	esac
 done
@@ -119,10 +126,17 @@ rprc "$A/mcu-r5f.elf" "$A/mcu-r5f.rprc"
 "$MCIG" LE 55 "$A/mcu-r5f.appimage" 5 "$A/mcu-r5f.rprc" >/dev/null
 sign "$A/mcu-r5f.appimage" "$OUT/mcu-r5f.appimage.hs_fs"
 
-echo "build: Linux appimage (TF-A, OP-TEE, BL33 stub, loader)"
+echo "build: Linux appimage (TF-A, ${OPTEE:+OP-TEE}${OPTEE:-no trusted OS}, BL33 stub, loader)"
 TDX=$WORK/dl/toradex
 $K3 bin2elf --load 0x80000000 "$TDX/bl31.bin" "$A/atf.elf"
-$K3 bin2elf --load 0x9e800000 "$TDX/bl32.bin" "$A/tee.elf"
+# BL32 for the loader's chain; the park image below keeps OP-TEE (board step B2a as it was run)
+$K3 bin2elf --load 0x9e800000 "$TDX/bl32.bin" "$A/optee.elf"
+if [ -n "$OPTEE" ]; then
+	cp "$A/optee.elf" "$A/tee.elf"
+else
+	$K3 bl32none "$A/bl32none.bin"
+	$K3 bin2elf --load 0x9e800000 "$A/bl32none.bin" "$A/tee.elf"
+fi
 # TF-A's K3 platform enters BL33 at PRELOADED_BL33_BASE 0x80080000 (EL2);
 # the stub jumps to the loader, linked at 0x80800000
 $K3 bl33stub --target 0x80800000 "$A/stub.bin"
@@ -137,14 +151,14 @@ else
 	$K3 bin2elf --load 0x80800000 "$A/loader.bin" "$A/loader.elf"
 	$K3 elfcheck "$A/loader.elf" --base 0x80800000
 fi
-for n in atf tee stub loader; do rprc "$A/$n.elf" "$A/$n.rprc"; done
+for n in atf tee optee stub loader; do rprc "$A/$n.elf" "$A/$n.rprc"; done
 "$MCIG" LE 55 "$A/linux.appimage" 0 "$A/atf.rprc" 21 "$A/tee.rprc" 21 "$A/stub.rprc" 21 "$A/loader.rprc" >/dev/null
 sign "$A/linux.appimage" "$OUT/linux.appimage.hs_fs"
 # B2a: the A53 runs TF-A and OP-TEE and then parks, so the panel stays the R5F's
 $K3 bl33stub --park "$A/park.bin"
 $K3 bin2elf --load 0x80080000 "$A/park.bin" "$A/park.elf"
 rprc "$A/park.elf" "$A/park.rprc"
-"$MCIG" LE 55 "$A/linux-park.appimage" 0 "$A/atf.rprc" 21 "$A/tee.rprc" 21 "$A/park.rprc" >/dev/null
+"$MCIG" LE 55 "$A/linux-park.appimage" 0 "$A/atf.rprc" 21 "$A/optee.rprc" 21 "$A/park.rprc" >/dev/null
 sign "$A/linux-park.appimage" "$OUT/linux-park.appimage.hs_fs"
 
 # --- the boot partition and the read-back ------------------------------------------
