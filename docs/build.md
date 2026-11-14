@@ -485,11 +485,27 @@ M7 はリセットに戻し（または放さず）、リンクは `no M7` を�
 ペイロード（`platform/fw_imx8mp/scripts/route3-payload.sh`）は yakogl の `tools/am62p-mkboot.py stage2img` の
 version 3 で、Supervisor をゼロの連続で分けた部分、`.bss` までの消去、`m7_boot.img` のセグメントから成る。
 スクリプトは `route3.conf` 無しの Supervisor と `TAKEOVER_AT_BOOT` 無しの M7 を拒否し、`stage2check` で
-読み戻す。2026-11-14 のビルドでは 3,148,288 バイト（deflate）だった。
+読み戻す。
+
+圧縮はセグメントごとにスクリプトが選ぶ。
+実機（2026-11-15）で loader は Supervisor の 8.94 MB を 72.9 MB/s（122.6 ms）、M7 の 1.55 MB を 69.3 MB/s
+（22.3 ms）で inflate しており、loader の入口からジャンプまでの 180 ms のうち 145 ms がこれだった。
+LZ4 は展開が数倍速いが、保存サイズが増える。
+ペイロードを埋め込んだ loader はブートイメージの中で 3,682,304 バイトまでである
+（上限 0x3FDE00 から SPL、FIT のヘッダ、4 KiB 境界に置かれる TF-A と devicetree を引き、4 KiB に切り捨てた値）。
+loader 自身は約 86,016 バイトと見積もる（実測は 82,524 と 79,452）。
+スクリプトは「両方 LZ4」「Supervisor が LZ4、M7 が deflate」「その逆」「両方 deflate」の順に作り、
+16 KiB の余裕を残して入る最初のものを採る。
+余裕を 16 KiB とするのは、このスクリプトが loader をビルドしないからである。
+loader 自身のサイズは 2 回のビルドで 3 KiB 動いており、その 5 倍を見込んだ。
+どれも入らないときは、各組み合わせのサイズと不足を表示して失敗し、ペイロードを残さない。
+`ROUTE3_COMPRESS=<イメージ>[+<M7>]`（`deflate`、`lz4`、`none`）で組み合わせを指定できる。指定した場合も同じ条件で確認する。
+2026-11-15 のビルドでは両方 LZ4 が選ばれ、3,549,696 バイトで、余りは 46,592 バイトだった
+（`ROUTE3_COMPRESS=deflate` では 3,161,600 バイト）。
 
 ブートパーティションのイメージまでは作っていない。残りは、このペイロードを埋め込んで yakogl の loader を
-ビルドし（確認用のビルドで 3,227,740 バイト。yakogl が実機から読んだレイアウトでは U-Boot 本体の枠は
-3,686,288 バイト）、yakogl の `tools/x2-mkflash.py build --base <boot0 のダンプ> --bl33 <loader> --limit 0x3FDE00`
+ビルドし（deflate のペイロードでの確認用のビルドで 3,227,740 バイト。yakogl が実機から読んだレイアウトでは
+loader は 3,682,304 バイトまで）、yakogl の `tools/x2-mkflash.py build --base <boot0 のダンプ> --bl33 <loader> --limit 0x3FDE00`
 で実機のブートイメージの U-Boot 本体と差し替えることである。これには実機の boot0 のダンプが要る。
 ペイロードがこの枠に入らなくなった場合の行き先は loader の eMMC ソース（ユーザ領域の raw セクタ）だが、
 i.MX8MP 向けの loader にはその構成（uSDHC のドライバと overlay）がまだ無く、ステージングバッファの既定
