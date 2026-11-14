@@ -48,6 +48,13 @@ if(CONFIG_MCUI_LINK_RING)
     ${CMAKE_CURRENT_LIST_DIR}/link_ring_core.c
     TARGET_DIRECTORY app APPEND PROPERTY INCLUDE_DIRECTORIES ${MCUI_ROOT}/platform/fw_imx8mp/src)
 endif()
+# The i.MX8MP's panel from cold, left dark for the M7 (yakogl's display driver,
+# called directly; the M7's map gives the frame's size)
+if(CONFIG_MCUI_PANEL_COLD)
+  target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/panel_imx8mp.c)
+  set_property(SOURCE ${CMAKE_CURRENT_LIST_DIR}/panel_imx8mp.c
+    TARGET_DIRECTORY app APPEND PROPERTY INCLUDE_DIRECTORIES ${MCUI_ROOT}/platform/fw_imx8mp/src)
+endif()
 target_sources_ifdef(CONFIG_MCUI_R5_BOOT app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/r5_boot.c)
 target_sources_ifdef(CONFIG_MCUI_TEXT_GUARD app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/text_guard.c)
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_BINARY_DIR})

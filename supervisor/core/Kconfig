@@ -234,6 +234,34 @@ config MCUI_LINK_RING_PRIORITY
 
 endif # MCUI_LINK_RING
 
+config MCUI_PANEL_COLD
+	bool "Bring the panel up from cold and leave it dark for the M7 (Verdin iMX8M Plus)"
+	depends on BOARD_VERDIN_IMX8MP && YAKOGL_DRV_DISPLAY_IMX8MP
+	depends on YAKOGL_DRV_DISPLAY_IMX8MP_BACKLIGHT_ON_FIRST_SHOW
+	help
+	  For an image started at power-on with nothing before it that touched
+	  the display (route3.conf): core/panel_imx8mp.c brings the whole
+	  chain up through yakogl's display driver (LCDIF, DSIM, the SN65DSI84,
+	  the media power domains), on a thread of its own beside the GPU's
+	  bring-up, and leaves the backlight off. The LCDIF scans a black
+	  buffer of this image until the M7 flips to the first frame it has
+	  blended its safety layer into and lights the panel itself. The A53
+	  writes no display register after the bring-up. Without an M7 to
+	  light it, the display driver's own timer lights the panel, black,
+	  five seconds after the bring-up.
+
+	  The backlight has to stay off at the bring-up, which is the display
+	  driver's option YAKOGL_DRV_DISPLAY_IMX8MP_BACKLIGHT_ON_FIRST_SHOW
+	  (set beside this one).
+
+config MCUI_PANEL_COLD_INIT_PRIORITY
+	int "POST_KERNEL priority at which the panel's bring-up thread starts"
+	depends on MCUI_PANEL_COLD
+	default 85
+	help
+	  After the display device and the bridge (80 and 75) and before the
+	  GPU driver (90), whose bring-up then runs beside the panel's waits.
+
 config MCUI_SD_STORE
 	bool "SD card application store (A/B, rollback, app data)"
 	default y
