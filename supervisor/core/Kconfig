@@ -380,6 +380,42 @@ config MCUI_SHELL
 	default y
 	depends on SHELL
 
+config MCUI_LIBC_FAST_MEM
+	bool "memcpy, memmove and memset from the speed build of the C library"
+	default y
+	depends on ARM64 && PICOLIBC_USE_TOOLCHAIN
+	help
+	  Which memcpy, memmove and memset an image gets is decided by the
+	  link, and in this image it was never the fast ones:
+
+	  - With the rich UI, its Rust archive (libmcui_rich_ui.a, not
+	    post-processed as yakogl's archives are) defines the three as weak
+	    symbols of compiler_builtins and stands before the C library on
+	    the link line, so the whole image took them, C code included:
+	    loops of 8 bytes an iteration, the source put together a byte at
+	    a time when it is not aligned with the destination (the M7's
+	    1.5 MB image in m7_boot.c takes that path).
+	  - Without it, the C library's own are taken, and with
+	    CONFIG_SIZE_OPTIMIZATIONS the link has -Os, which selects the
+	    toolchain's size-built picolibc: its memcpy and memset store one
+	    byte an iteration.
+
+	  With this option the two objects of the toolchain's speed-built
+	  picolibc that hold the three routines (Arm's assembly: 16 bytes a
+	  load or store pair, unaligned accesses in place of byte loops) are
+	  linked as objects of the application, so they are what every caller
+	  in the image binds to; nothing else of the C library changes, and
+	  the image stays a size build (CONFIG_SPEED_OPTIMIZATIONS would give
+	  the same routines, with every C file at -O2 and a larger payload
+	  for the i.MX8MP's boot image, which has some 50 KiB to spare).
+
+	  These routines read and write with unaligned accesses. That is
+	  wrong on memory mapped as Device memory (K_MEM_CACHE_NONE), where
+	  an unaligned access is an alignment fault: nothing copied with them
+	  may be mapped that way (registers go through sys_read/sys_write;
+	  the shared memory of link_ipm.c is mapped Normal non-cacheable for
+	  this reason). n: the routines the link picks by itself.
+
 module = MCUI
 module-str = mcui
 source "subsys/logging/Kconfig.template.log_config"

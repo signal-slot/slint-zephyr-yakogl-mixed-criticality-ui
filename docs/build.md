@@ -38,6 +38,26 @@ scripts/run-qemu.sh build/sup          # 対話シェル。終了は Ctrl-A x
   `cluster` は何も描かないアプリで、燃料と走行距離を読み、燃料 0 mL で検査付き除算が panic して fault する（`apps/cluster/src/lib.rs`）。
 - 実機向け（コンパイル確認のみ）: `west build -b verdin_am62p/am62p54/a53 -d build/sup_verdin supervisor -- -DZEPHYR_EXTRA_MODULES="$MCUI_EXTRA_MODULES"`。ボード設定（`supervisor/boards/verdin_am62p_am62p54_a53.conf`）は GPU サービスを YakoGL で動かす（`CONFIG_YAKOGL=y`、yakogl の PowerVR ドライバ `CONFIG_YAKOGL_DRV_GPU_PVR` はボードの GPU ノードで既定 y）。PowerVR ドライバは yakogl の gitignore されたファームウェア `driver/src/fw/pvr_fw_blob.h`（yakogl の `driver/tools/mkfwblob.sh` が実機の `rgx.fw` から作る）が無いとコンパイルできないので、それが無いホストでは `-DCONFIG_YAKOGL=n -DCONFIG_YAKOGL_DRV_GPU_PVR=n` を足してソフトウェアの GPU サービスでビルドする（CI はこの形）。
 
+- `memcpy`、`memmove`、`memset` はツールチェインの C ライブラリ（picolibc）の速度優先ビルドのものをリンクする
+  （`CONFIG_MCUI_LIBC_FAST_MEM`、既定 y。`supervisor/CMakeLists.txt` と `supervisor/core/Kconfig`）。
+  何もしないと、この 3 つは速いものにならない。
+  リッチ UI 付きのイメージでは、リッチ UI の Rust アーカイブ（`libmcui_rich_ui.a`）が持つ compiler_builtins の
+  弱いシンボルが C ライブラリより先にリンクされ、C のコードも含めてイメージ全体がそれを使っていた
+  （1 回に 8 バイト。コピー元とコピー先の境界がずれるとバイト単位の組み立てになる）。
+  リッチ UI が無いイメージでは C ライブラリのものになるが、`CONFIG_SIZE_OPTIMIZATIONS` のリンクは `-Os` 付きなので
+  サイズ優先の picolibc が選ばれ、その `memcpy` と `memset` は 1 回に 1 バイトである。
+  このオプションは、速度優先の `libc.a` から 2 つのオブジェクト（`memcpy.S.o`、`memset.S.o`。Arm のアセンブリ）を
+  取り出してアプリのオブジェクトとしてリンクする。C ライブラリのほかの部分と最適化レベル（`-Os`）は変わらない。
+  `CONFIG_SPEED_OPTIMIZATIONS` でも同じルーチンになるが、C のコード全体が `-O2` になってイメージが増える
+  （i.MX8MP のブートイメージの余りは約 50 KiB）。
+  このルーチンは境界に揃わないアクセスをするので、Device メモリ（`K_MEM_CACHE_NONE`）として map した領域には
+  使えない（アラインメントフォールトになる）。
+  このため AM62P の共有メモリ（`link_ipm.c`）は Normal non-cacheable で map するように変えた。
+  レジスタは従来どおり `sys_read32()`／`sys_write32()` で読み書きする。
+  ビルドしたイメージの `nm` で `memcpy` と `memmove` が同じアドレスの 556 バイト、`memset` が 260 バイトであることを
+  確認した（以前は QEMU で 32 バイトのバイトループ、実機向けでは compiler_builtins への 4 バイトの分岐）。
+  実機では未確認である。
+
 ## QEMU の画面とタッチ
 
 `gui.conf` を足すと、合成結果を QEMU の ramfb（1024×600）に出し、virtio タブレットからタッチを受ける。

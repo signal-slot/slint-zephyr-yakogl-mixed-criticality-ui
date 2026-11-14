@@ -11,6 +11,46 @@ project(mcui_supervisor LANGUAGES C)
 
 target_sources(app PRIVATE src/main.c)
 
+# memcpy, memmove and memset as the toolchain's C library has them when it is
+# built for speed (CONFIG_MCUI_LIBC_FAST_MEM, core/Kconfig says why they are
+# not what the image gets by itself). The compiler driver names the library
+# its default multilib holds -- the one it links when the link line has no
+# -Os -- and its two objects are taken out of it and linked as objects of
+# the application: strong definitions the link meets first, which neither the
+# size-built library nor a Rust archive's weak ones replace.
+if(CONFIG_MCUI_LIBC_FAST_MEM)
+  set(fast_mem_flags ${TOOLCHAIN_C_FLAGS})
+  list(FILTER fast_mem_flags EXCLUDE REGEX "^-O")
+  execute_process(
+    COMMAND ${CMAKE_C_COMPILER} ${fast_mem_flags} -specs=picolibc.specs --print-file-name=libc.a
+    OUTPUT_VARIABLE fast_mem_libc OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE fast_mem_rc)
+  if(NOT fast_mem_rc EQUAL 0 OR NOT IS_ABSOLUTE "${fast_mem_libc}" OR NOT EXISTS "${fast_mem_libc}")
+    message(FATAL_ERROR
+      "CONFIG_MCUI_LIBC_FAST_MEM: the toolchain names no speed-built C library "
+      "('${fast_mem_libc}'); set CONFIG_MCUI_LIBC_FAST_MEM=n to build without its routines")
+  endif()
+  if(fast_mem_libc MATCHES "/space/")
+    message(FATAL_ERROR
+      "CONFIG_MCUI_LIBC_FAST_MEM: ${fast_mem_libc} is the size-built C library "
+      "(its memcpy stores a byte at a time); set CONFIG_MCUI_LIBC_FAST_MEM=n")
+  endif()
+  set(fast_mem_dir ${CMAKE_CURRENT_BINARY_DIR}/fast_mem)
+  set(fast_mem_objs ${fast_mem_dir}/memcpy.S.o ${fast_mem_dir}/memset.S.o)
+  file(MAKE_DIRECTORY ${fast_mem_dir})
+  add_custom_command(
+    OUTPUT ${fast_mem_objs}
+    COMMAND ${CMAKE_AR} x ${fast_mem_libc} memcpy.S.o memset.S.o
+    # what the three names must be in those objects: memmove is memcpy.S.o's
+    COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DOBJS=memcpy.S.o$<SEMICOLON>memset.S.o
+            -P ${CMAKE_CURRENT_LIST_DIR}/fast_mem_check.cmake
+    WORKING_DIRECTORY ${fast_mem_dir}
+    DEPENDS ${fast_mem_libc} ${CMAKE_CURRENT_LIST_DIR}/fast_mem_check.cmake
+    COMMENT "memcpy, memmove, memset from ${fast_mem_libc}"
+    VERBATIM)
+  set_source_files_properties(${fast_mem_objs} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+  target_sources(app PRIVATE ${fast_mem_objs})
+endif()
+
 # Applications embedded into this image (see apps/).  On a fresh "SD card"
 # the variants listed in CONFIG_MCUI_PROVISION_APPS are written out.
 set(MCUI_APPS hello hello_v2 hello_abi2 gpu_demo
