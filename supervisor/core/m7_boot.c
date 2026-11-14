@@ -52,6 +52,7 @@
 #include "m7_boot_core.h"
 #if defined(CONFIG_MCUI_PANEL_COLD)
 #include "panel_imx8mp.h"
+#include "spl_stamps.h"
 #endif
 
 LOG_MODULE_REGISTER(m7_boot, CONFIG_MCUI_LOG_LEVEL);
@@ -186,6 +187,14 @@ void m7_boot_tl_sup_mark(int point)
 #define BS2_STAMP_ADDR 0x41000000u
 #define BS2_STAMP_MAGIC 0x54325342u /* 'BS2T' */
 
+/* The SPL's stamp table, copied by tl_loader_stamps(); magic 0: none. */
+static struct cluster_spl_stamps spl_stamps;
+
+static void spl_stamps_line(const char *line)
+{
+	printk("%s\n", line);
+}
+
 static void tl_loader_stamps(void)
 {
 	uint8_t *va = NULL;
@@ -204,6 +213,15 @@ static void tl_loader_stamps(void)
 			t[i] = ((volatile uint64_t *)(w + 2))[i];
 		}
 		m7_boot_tl_loader(&TL, t);
+		w[0] = 0u;
+	}
+	/* The SPL's own table, in the same page (cluster/spl_stamps.h): kept
+	 * for tl_report(), its magic cleared for the same reason. */
+	w = (volatile uint32_t *)(va + CLUSTER_SPL_STAMPS_OFFSET);
+	if (w[0] == CLUSTER_SPL_STAMPS_MAGIC) {
+		for (unsigned int i = 0; i < sizeof(spl_stamps) / sizeof(uint32_t); i++) {
+			((uint32_t *)&spl_stamps)[i] = w[i];
+		}
 		w[0] = 0u;
 	}
 	k_mem_unmap_phys_bare(va, CONFIG_MMU_PAGE_SIZE);
@@ -515,6 +533,7 @@ static void tl_report(void)
 {
 	const volatile struct cluster_boot_timeline *p = TL.page;
 
+	(void)spl_stamps_print(&spl_stamps, cntfrq(), spl_stamps_line);
 	if (p == NULL || p->magic != CLUSTER_BOOT_TIMELINE_MAGIC) {
 		return;
 	}
