@@ -240,9 +240,16 @@ because the LCDIF scans out a single plane. The A53 side is yakogl's
 The Supervisor is being moved onto this A53. So far it builds for
 `verdin_imx8mp/mimx8ml8/a53/direct` with the GPU rich UI at 1280x800 on the
 Vivante GC7000 (`supervisor/boards/verdin_imx8mp_mimx8ml8_a53_direct.conf`
-with `richui.conf`); it has no link to the M7 yet and drops the frames it
-renders (`supervisor/core/link_none.c`), and it has not run on a board
-(`docs/build.md`).
+with `richui.conf`), and its platform link is the producer of the frame ring
+(`supervisor/core/link_ring.c`, `link_ring_core.c`): the rich UI renders into
+the A53's four buffers in the M7's carve-out, each frame is published to the
+ring, the vehicle state is read from the M7's page, and the frame loop is
+paced by the sequence number the M7 reports as shown. The producer is tested
+on the host against the M7's own consumer code (`tests/link_ring`). It has
+not run on a board, and it is not a route 3 image yet: the Supervisor does
+not load or start the M7, does not bring the panel up, has no watchdog, and
+there is no boot image for it. Until an M7 of the same memory map is running,
+it drops the frames it renders and says so in `mcui stats` (`docs/build.md`).
 
 ### Build the M7 firmware
 

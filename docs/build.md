@@ -108,6 +108,7 @@ scripts/run-tests.sh                 # twister: tests/ 配下を qemu_cortex_a53
 | `tests/platform_core` | native_sim, qemu | 燃料モデル、電極外れ、heartbeat 喪失、安全表示 |
 | `tests/supervisor` | qemu_cortex_a53 | 署名拒否、ABI 拒否、非特権実行、不正メモリ、MMIO、スタック溢れ、capability、終了通知、ゼロ除算と入力連動再試行、40 回の crash/reclaim で heap 不変、crash loop 検出 |
 | `tests/sd_update` | qemu_cortex_a53 | SD 起動、書き換えなし交換、署名不正時のフォールバック、trial 中 crash loop の rollback、アプリデータ領域 |
+| `tests/link_ring` | native_sim | Supervisor の frame ring producer（`supervisor/core/link_ring_core.c`）を M7 の consumer（`platform/fw_imx8mp/src/app_frame.c`、`frame_policy.c`）と 1 つのメモリブロック上で動かす。publish と shown、バッファ再利用の規則、双方向の heartbeat 喪失、車両ページからスナップショットへの写像、別のマップや別の ring version の M7、連番の折り返し |
 
 リッチ UI と安全レイヤの重なりはホストで描いて照合する（twister の外。`tools/uicheck/check.py` が
 何を問うかを書いている）:
@@ -331,12 +332,14 @@ A53 ターゲット `verdin_imx8mp/mimx8ml8/a53` は yakogl の `driver/` module
 
 このリポジトリの Supervisor をこのターゲットで実機に載せたことはまだ無い。GPU ドライバは yakogl の `driver/` にある。
 実機の route 3 で A53 が描くリッチ UI は yakogl の `examples/slint`（`imx8mp_route3.conf`）で、このリポジトリは M7 側（`platform/fw_imx8mp`）を持つ（`README.md`）。
+Supervisor 側の frame ring producer はホスト試験まで済んでいる（次節）。
 
-### 電源投入起動のターゲットと GPU のリッチ UI（2026-11-14、ビルドのみ）
+### 電源投入起動のターゲット、GPU のリッチ UI、frame ring（2026-11-14、ビルドとホスト試験のみ）
 
-route 3 の A53 側をこのリポジトリの Supervisor にするための最初の段階として、yakogl のボード変種
+route 3 の A53 側をこのリポジトリの Supervisor にする作業の途中である。yakogl のボード変種
 `verdin_imx8mp/mimx8ml8/a53/direct`（TF-A が BL33 として起動するイメージ）向けに、GPU のリッチ UI 付きで
-ビルドできるようにした。
+ビルドでき、platform link は M7 への frame ring の producer になっている。M7 の起動とパネルの立ち上げは
+まだ無いので、このイメージはまだ route 3 として動かない。
 
 ```sh
 west build -p always -b verdin_imx8mp/mimx8ml8/a53/direct -d build/sup_imx8mp supervisor -- \
@@ -351,18 +354,46 @@ west build -p always -b verdin_imx8mp/mimx8ml8/a53/direct -d build/sup_imx8mp su
   `CONFIG_YAKOGL=y` と `CONFIG_YAKOGL_GPU_VIVANTE=y` を選び、ドライバ `CONFIG_YAKOGL_DRV_GPU_VIVANTE` は
   ボードの `vivante,gc` ノードで既定 y になる。PowerVR と違いファームウェアのブロブは要らない。
   `gpu_gl.c` と `rich_ui.c` は AM62P と同じファイル（`CONFIG_MCUI_GPU_GL`）。
-- M7 へのリンクはまだ無い。platform link はスタブ `supervisor/core/link_none.c`（`CONFIG_MCUI_LINK_NONE`）で、
-  heartbeat、アプリ状態、フレームを捨て、スナップショットは全て 0（全センサー無効、シーンはクラスター）を返す。
-  リッチ UI は compositor のタイマー周期で描き、渡したフレームはリンクが捨てて数える
-  （A53 シェルの `mcui stats` の `frames dropped`）。パネルには何も出ない。
-- このボード変種の devicetree は表示チェーンを有効にしているので、yakogl の表示ドライバ
-  （`CONFIG_YAKOGL_DRV_DISPLAY_IMX8MP` など）もリンクされるが、Supervisor は `imx8mp_display_on()` を
-  呼ばない。パネルの立ち上げ、frame ring での M7 への受け渡し、M7 の起動、ウォッチドッグ、
-  ブートイメージは次の段階で、ここには無い。
+- platform link は frame ring の producer（`CONFIG_MCUI_LINK_RING`、ボード設定が選ぶ）。
+  `supervisor/core/link_ring.c` が M7 の非キャッシュ窓（`platform/fw_imx8mp/src/m7_mem.h` の
+  `M7_UNCACHED_BASE` から 32 KiB。status、control、ring、M7 のページ）を Normal non-cacheable で写像し、
+  プロトコルの判断は Zephyr に依存しない `supervisor/core/link_ring_core.c` が持つ。アドレスは
+  `m7_mem.h` と `include/cluster/frame_ring.h` の定数だけを使い、devicetree の追加は無い。
+  - フレーム: リッチ UI は自分のバッファを持たず、リンクからレンダーターゲットをもらう
+    （`platform_link_frame_buffers()`）。このリンクでは M7 の carveout にある A53 用の 4 枚
+    （`M7_FB_A53_ADDR` から `M7_FB_STRIDE` 間隔）で、その物理アドレスを EGL の window の `phys` に渡す。
+    YakoGL の `eglCreateWindowSurface` が GPU ドライバの `gc_render_map_phys()` で GPU のアドレス空間と
+    CPU（Normal non-cacheable）に写像する。yakogl の route 3 の producer が同じバッファへ描くのに
+    使っている経路と同じで、yakogl のボード層（`CONFIG_YAKOGL_BOARD`）は要らない。渡されたフレームは
+    ring のフォーマット番号（`CLUSTER_FRAME_RING_FMT_XRGB8888`）で publish する。
+  - ペーシング: M7 は割り込みを上げない。リンクのスレッドが `CONFIG_MCUI_LINK_RING_POLL_US`（既定 500 µs）
+    ごとに窓を読み、ring の `shown` が変わるたびに vsync として compositor に知らせる。リッチ UI が
+    バッファを再利用する規則は AM62P と同じ（`display_hw_seq_shown()` より前の連番のフレームが入った
+    バッファだけ）で、その値は M7 が最後にパネルへ出したフレームの連番である。
+  - スナップショット: M7 のページの車両状態から作る。ページに無いもの（`scene`、`input_gen`、
+    `safety_frame`、患者の値）は 0 または無効、ECG は無い。したがってこのリンクではシーンは常に
+    メータークラスターである。対応表は `link_ring_core.c` の `link_ring_core_snapshot()` のコメントにある。
+  - heartbeat は Supervisor の main ループ（100 ms）が ring の `a53_alive` を進める。アプリ状態、
+    入力の上書き、タッチ、ECG に当たるものは ring に無い。アプリのスロットが RUNNING でない間は、
+    リッチ UI が出す「隠す」フレーム（`app_alive = 0`、バッファ無し）をそのまま publish する。M7 は
+    そのアドレスを拒否して自分のフォールバック画面に切り替わる。
+  - M7 がいないとき（status ブロックが無い、heartbeat が動かない、マップや ring version が違う）は、
+    フレームを捨てて数え、スナップショットは無効、バッファはすべて空きとして扱い、heartbeat は続ける。
+    止まることはない。状態と数は A53 シェルの `mcui stats` の `link: frame ring, ...` の行に出る。
+    動いていた M7 が止まった場合は、最後に出したフレームのバッファには描かない。
+  - ring を使わないイメージには、スタブ `supervisor/core/link_none.c` を
+    `-DCONFIG_MCUI_LINK_RING=n -DCONFIG_MCUI_LINK_NONE=y` で選べる（フレームを描いて捨てる）。
+- まだ無いもの: M7 イメージのロードと起動、パネルの立ち上げ（このボード変種の devicetree は表示チェーンを
+  有効にしているので yakogl の表示ドライバはリンクされるが、Supervisor は `imx8mp_display_on()` を
+  呼ばない）、A53 の再起動（`include/cluster/a53_power.h`）、起動タイムラインのページへの記録、
+  ウォッチドッグ、ブートイメージ。それぞれをどこにつなぐかは `link_ring.c` の先頭のコメントにある。
 - `CONFIG_KERNEL_VM_SIZE` はボード設定で 0x14000000 にしてある（`richui.conf` 付きのイメージは
-  RAM 約 160 MiB、GPU carveout の写像が 64 MiB）。
-- 実機では動かしていない。`CONFIG_SMP=y`（ボードの defconfig、4 コア）と `CONFIG_FPU_SHARING=y`
-  （`richui.conf`）の組み合わせ、ボード層（`CONFIG_YAKOGL_BOARD`）無しでの GC7000 ドライバの初期化は
+  RAM 約 145 MiB、GPU carveout の写像が 64 MiB、ring のバッファ 4 枚の写像が 16 MiB）。
+- 確かめたのはビルドとホスト試験（`tests/link_ring`）まで。producer の相手は M7 の実コード
+  （`app_frame.c`、`frame_policy.c`）だが、M7 の main ループ、LCDIF、GPU は試験に入っていない。
+  実機では動かしていない。`CONFIG_SMP=y`（ボードの defconfig、4 コア）と `CONFIG_FPU_SHARING=y`
+  （`richui.conf`）の組み合わせ、ボード層無しでの GC7000 ドライバの初期化、carveout の外にある
+  ring のバッファへ GPU が描けること、500 µs のポーリングでフレームが vsync に間に合うことは、
   実機で確かめる必要がある。
 
 

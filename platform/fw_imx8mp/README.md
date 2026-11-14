@@ -248,6 +248,20 @@ Parts of this file predate steps 6 to 9, which changed three things:
 - **The A53 publishes into the frame ring.** The producer is yakogl's Slint
   example on the A53; [`tools/frame_pub.c`](tools/frame_pub.c) remains as a
   stand-in from Linux ([`docs/step6-a53-producer.md`](docs/step6-a53-producer.md)).
+  This repository's Supervisor has a producer of its own
+  (`supervisor/core/link_ring.c`, `link_ring_core.c`), which is to replace
+  that example. It reads this firmware's map from [`src/m7_mem.h`](src/m7_mem.h)
+  (the A53's buffers are `M7_FB_A53_ADDR`, four of them), publishes the ring's
+  format code `CLUSTER_FRAME_RING_FMT_XRGB8888`, checks the status block and
+  the page before it publishes, and is run on the host against
+  [`src/app_frame.c`](src/app_frame.c) and
+  [`src/frame_policy.c`](src/frame_policy.c) (`tests/link_ring`). It has not
+  run on a board, and it does not start this firmware or bring the panel up.
+  One thing it does that the example never did: while the application slot is
+  down it publishes a frame with `app_alive = 0` and no buffer (`pa = 0`), so
+  that this firmware refuses it and shows its fallback picture; the status
+  block then reads `ring_verdict` 5 (bad address) and `ring_rejected` counts
+  for as long as the application is down.
 - **The M7 owns the vehicle state and the background**
   ([`docs/step9-vehicle-and-background.md`](docs/step9-vehicle-and-background.md)),
   and composites in place at the panel's rate

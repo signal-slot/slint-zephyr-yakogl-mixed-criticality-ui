@@ -13,6 +13,7 @@
 | アプリ ABI / capability API | `include/cluster/abi.h`, `include/mcui/app_api.h` | 両者の境界 |
 | パッケージ形式・署名 | `include/mcui/pkg.h`, `lib/pkg`, `sdk/tools/pkgtool.py` | 検証はSupervisor |
 | R5F–A53 メッセージ | `include/cluster/ipc.h`, `include/mcui/shm_link.h` | mailbox + 共有メモリ |
+| M7–A53 の frame ring（i.MX 8M Plus） | `include/cluster/frame_ring.h`、A53 側は `supervisor/core/link_ring.c` と `link_ring_core.c`、M7 側は `platform/fw_imx8mp/src/app_frame.c` | 共有メモリのみ（割り込み無し）。A53 側はホスト試験まで、実機未確認 |
 
 ## 隔離モデル
 
