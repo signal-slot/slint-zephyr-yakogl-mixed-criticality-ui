@@ -1,0 +1,21 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * The Supervisor's console and shell on UART1 of the Verdin iMX8M Plus: the
+ * UART the Mallow carrier's X11 debug header carries (its pins 3 and 4).
+ * The board's own choice is UART3, which the Mallow does not bring out. Add
+ * with -DEXTRA_DTC_OVERLAY_FILE=boards/mallow_uart1_console.overlay when the
+ * boot lines ([YKWD], [YKM7], [YKTL]) are to be read on that header.
+ */
+/ {
+	chosen {
+		zephyr,console = &uart1;
+		zephyr,shell-uart = &uart1;
+	};
+};
+
+&uart1 {
+	status = "okay";
+	current-speed = <115200>;
+	pinctrl-0 = <&uart1_default>;
+	pinctrl-names = "default";
+};
