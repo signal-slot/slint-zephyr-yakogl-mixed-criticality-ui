@@ -59,6 +59,9 @@
 #include <imx8mp_display.h>
 #include <m7_mem.h>
 #include "panel_imx8mp.h"
+#if defined(CONFIG_MCUI_M7_BOOT)
+#include "m7_boot.h"
+#endif
 
 LOG_MODULE_REGISTER(panel, CONFIG_MCUI_LOG_LEVEL);
 
@@ -110,7 +113,15 @@ static void panel_entry(void *a, void *b, void *c)
 			M7_FB_H);
 		rc = -EINVAL;
 	} else {
+#if defined(CONFIG_MCUI_M7_BOOT)
+		m7_boot_tl_mark(CLUSTER_TL_A53_PANEL_START);
+#endif
 		rc = imx8mp_display_on(k_mem_phys_addr(panel_fb), M7_FB_W * 4u);
+#if defined(CONFIG_MCUI_M7_BOOT)
+		/* "up and scanning, backlight off": also when it failed, so
+		 * that the time it took is in the page either way */
+		m7_boot_tl_mark(CLUSTER_TL_A53_PANEL_ON);
+#endif
 	}
 #if DT_NODE_EXISTS(DT_NODELABEL(i2c2))
 	/*

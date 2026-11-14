@@ -22,6 +22,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <cluster/boot_timeline.h>
 #include "link_ring_core.h"
 
 /* ---- the staged image (sdk/tools/m7split.py) ---------------------------- */
@@ -123,6 +124,11 @@ struct m7_boot_ops {
 	/* Where the panel's bring-up stands. NULL: this image does not bring
 	 * the panel up, and it is taken as running. */
 	enum m7_boot_panel (*panel)(void *ctx);
+	/* Stamp a stage of the cold-start timeline now (m7_boot_tl_mark_at()
+	 * with the system counter). The start stamps WINDOW (the M7 is
+	 * loaded), M7_RELEASED and M7_UP (its status block was seen). NULL:
+	 * no timeline. */
+	void (*mark)(void *ctx, enum cluster_tl_a53 stage);
 };
 
 /* m7_boot_core_poll() reports what happened since the last call. */
@@ -130,6 +136,8 @@ struct m7_boot_ops {
 #define M7_BOOT_EV_STATUS 0x2u      /* the M7's status block appeared ('SAF7') */
 #define M7_BOOT_EV_FIRST_SHOWN 0x4u /* the M7 has a frame of ours on the panel */
 #define M7_BOOT_EV_PANEL 0x8u       /* the panel came up: frames are published from now */
+
+struct m7_boot_tl;
 
 struct m7_boot {
 	const struct m7_boot_ops *ops;
@@ -139,6 +147,8 @@ struct m7_boot {
 	/* Set by the caller before m7_boot_core_start(). */
 	uint32_t m7_wait_ms;    /* released to alive with this map, at most */
 	uint32_t panel_wait_ms; /* released to the panel running, at most */
+	struct m7_boot_tl *tl;  /* the timeline to set up in the window, or NULL */
+	uint32_t cntfrq;        /* the system counter's rate, for its header */
 
 	enum m7_boot_state state;
 	enum m7_boot_reason reason;
@@ -189,7 +199,8 @@ enum m7_boot_reason m7_blob_check(const void *blob, size_t avail, struct m7_blob
  *
  *   1. an M7 that already runs is left alone (FOREIGN);
  *   2. what an earlier boot's M7 left in the window stops reading as an M7:
- *      its status magic and its page's;
+ *      its status magic and its page's; the timeline page is set up for
+ *      this boot (mb->tl);
  *   3. the blob is checked whole (HELD on a refusal: no M7 memory written);
  *   4. each record is placed, a TCM's words read back (HELD on a failure);
  *   5. the ring's session goes into the M7's control block, the ring beats
@@ -215,6 +226,41 @@ uint32_t m7_boot_core_poll(struct m7_boot *mb, uint32_t now_ms);
  * what link_ring_core_send_frame() returns, or false for a drop here.
  */
 bool m7_boot_core_send_frame(struct m7_boot *mb, const struct cluster_frame *f);
+
+/* ---- the cold-start timeline (<cluster/boot_timeline.h>) ------------------ */
+
+/*
+ * The A53's stamps of the page both cores write. The M7 firmware reads one
+ * of them (APP_FRAME1: the rich UI has begun its first frame, so the M7
+ * stops redrawing its layer while it waits) and whoever reads the page
+ * afterwards reads all of them against the M7's own.
+ *
+ * The page is the A53's to set up, before it releases the M7: cleared, the
+ * header and the stamps taken so far, the magic last. Stamps taken before
+ * that (the image's entry is the first, long before the window is mapped)
+ * are kept here and copied in. Each stage is stamped once, the first time
+ * it is reached.
+ */
+struct m7_boot_tl {
+	uint64_t a53[CLUSTER_BOOT_TIMELINE_SLOTS];
+	volatile struct cluster_boot_timeline *page; /* NULL until attached */
+};
+
+/* Stamp `stage` with `counter` (the SoC's system counter) unless it has a
+ * stamp. Any thread; before or after the attach. */
+void m7_boot_tl_mark_at(struct m7_boot_tl *tl, enum cluster_tl_a53 stage, uint64_t counter);
+
+/* Set the page up in `window` (the M7's non-cacheable window) for this boot.
+ * Only while the M7 is in reset: it clears the M7's stamps too. */
+void m7_boot_tl_attach(struct m7_boot_tl *tl, void *window, uint32_t cntfrq);
+
+/*
+ * The second-stage loader's own stamps, in the order it leaves them (its
+ * src/main.c: entry, main, payload in memory, unpacked, jump, stored CRC
+ * checked, decoded, zero ranges cleared), into the page's LOADER slots.
+ */
+#define M7_BOOT_TL_LOADER_STAMPS 8u
+void m7_boot_tl_loader(struct m7_boot_tl *tl, const uint64_t t[M7_BOOT_TL_LOADER_STAMPS]);
 
 /* For the log and `mcui stats`. */
 const char *m7_boot_state_str(enum m7_boot_state s);

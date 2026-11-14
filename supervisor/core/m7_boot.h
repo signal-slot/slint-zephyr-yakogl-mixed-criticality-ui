@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <cluster/boot_timeline.h>
 #include "link_ring_core.h"
 
 /*
@@ -42,6 +43,18 @@ uint32_t m7_boot_panel_drops(void);
  * thread, which reports the vsyncs, or on the way to the first frame: a line
  * is 7 ms on the console). */
 void m7_boot_report(void);
+
+/*
+ * The cold-start timeline both cores write (<cluster/boot_timeline.h>): stamp
+ * an A53 stage on the system counter, the first time it is reached. Callable
+ * from PRE_KERNEL_1 on and from any thread: until m7_boot_start() sets the
+ * page up the stamps are kept, and copied in then.
+ */
+void m7_boot_tl_mark(enum cluster_tl_a53 stage);
+
+/* The same for a step of the Supervisor's own timeline (enum sup_tl,
+ * timeline.c calls it): the steps the page has a stage for. */
+void m7_boot_tl_sup_mark(int sup_tl_point);
 
 /* One line for `mcui stats`. */
 void m7_boot_describe(char *buf, size_t len);

@@ -46,10 +46,13 @@ static uint32_t window_mem[M7_UNCACHED_SIZE / sizeof(uint32_t)];
 #define CONTROL ((volatile struct m7_control *)AT(M7_CTRL_ADDR))
 #define RING ((volatile struct cluster_frame_ring *)AT(M7_RING_ADDR))
 #define PAGE ((volatile struct cluster_m7_page *)AT(M7_PAGE_ADDR))
+#define TLPAGE ((volatile struct cluster_boot_timeline *)AT(CLUSTER_BOOT_TIMELINE_ADDR))
 
 static struct link_ring L;
 static struct m7_boot MB;
+static struct m7_boot_tl TL;
 static uint32_t now_ms;
+static uint64_t counter; /* the system counter: 8 ticks a microsecond, as on the board */
 
 /* ----------------------------------------------------- the M7's memory */
 
@@ -62,7 +65,10 @@ static uint8_t itcm_written[TCM_WORDS], dtcm_written[TCM_WORDS];
 static uint8_t ddr[DDR_SPAN];
 
 /* What the hardware is told to do, in order. */
-enum { EV_DDR = 1, EV_TCM_W, EV_TCM_R, EV_RELEASE, EV_STOP, EV_STARTED_Q };
+enum {
+	EV_DDR = 1, EV_TCM_W, EV_TCM_R, EV_RELEASE, EV_STOP, EV_STARTED_Q,
+	EV_MARK = 0x40, /* + the stage stamped */
+};
 static uint8_t calls[64];
 static unsigned int ncalls;
 
@@ -89,6 +95,9 @@ static struct {
 	uint32_t session_at_release, ring_session_at_release, beat_at_release, status_at_release;
 	bool ring_attached_at_release;
 	uint32_t produced_at_release;
+	/* and the timeline page */
+	uint32_t tl_magic_at_release, tl_version_at_release, tl_cntfrq_at_release;
+	uint64_t tl_entry_at_release, tl_loaded_at_release, tl_m7_at_release;
 } HW;
 
 static bool op_started(void *ctx)
@@ -170,6 +179,12 @@ static int op_release(void *ctx)
 	HW.beat_at_release = RING->a53_alive;
 	HW.status_at_release = STATUS->magic;
 	HW.produced_at_release = RING->produced;
+	HW.tl_magic_at_release = TLPAGE->magic;
+	HW.tl_version_at_release = TLPAGE->version;
+	HW.tl_cntfrq_at_release = TLPAGE->cntfrq;
+	HW.tl_entry_at_release = TLPAGE->a53[CLUSTER_TL_A53_ENTRY];
+	HW.tl_loaded_at_release = TLPAGE->a53[CLUSTER_TL_A53_WINDOW];
+	HW.tl_m7_at_release = TLPAGE->m7[CLUSTER_TL_M7_MAIN] | TLPAGE->m7[CLUSTER_TL_M7_BACKLIGHT];
 	return 0;
 }
 
@@ -179,6 +194,14 @@ static void op_stop(void *ctx)
 	call(EV_STOP);
 	HW.released = false;
 	HW.stops++;
+}
+
+static void op_mark(void *ctx, enum cluster_tl_a53 stage)
+{
+	ARG_UNUSED(ctx);
+	call((uint8_t)(EV_MARK + stage));
+	counter += 8u;
+	m7_boot_tl_mark_at(&TL, stage, counter);
 }
 
 static enum m7_boot_panel op_panel(void *ctx)
@@ -226,6 +249,7 @@ static void m7_model_boot(void)
 	s->build_id = FX_BUILD_ID;
 	s->magic = M7_STATUS_MAGIC;
 	cluster_m7_page_init(PAGE);
+	TLPAGE->m7[CLUSTER_TL_M7_MAIN] = counter + 1u; /* boot_tl_mark(), its first line */
 	app_frame_state_init(&M7.st);
 	M7.st.session = CONTROL->a53_session;
 	CONTROL->a53_session = 0u;
@@ -327,6 +351,7 @@ static uint32_t run(uint32_t ms)
 
 	for (uint32_t i = 0; i < ms; i++) {
 		now_ms++;
+		counter += 8000u;
 		if (HW.released && !M7.up && now_ms - HW.released_at >= M7.boot_ms) {
 			m7_model_boot();
 		}
@@ -346,6 +371,8 @@ static enum m7_boot_state start_with(const void *blob, size_t avail)
 {
 	MB.m7_wait_ms = 3000u;
 	MB.panel_wait_ms = 1000u;
+	MB.tl = &TL;
+	MB.cntfrq = 8000000u;
 	return m7_boot_core_start(&MB, &L, &ops, NULL, blob, avail, now_ms);
 }
 
@@ -367,6 +394,8 @@ static void setup(void *unused)
 	memset(&M7, 0, sizeof(M7));
 	memset(&UI, 0, sizeof(UI));
 	memset(&MB, 0, sizeof(MB));
+	memset(&TL, 0, sizeof(TL));
+	counter = 4000000u; /* half a second after SPL started it */
 	ncalls = 0u;
 	HW.tcm_flip_at = 1u;
 	HW.panel = M7_BOOT_PANEL_RUNNING;
@@ -375,6 +404,7 @@ static void setup(void *unused)
 	ops = (struct m7_boot_ops){
 		.started = op_started, .ddr_load = op_ddr_load, .tcm_write = op_tcm_write,
 		.tcm_read = op_tcm_read, .release = op_release, .stop = op_stop, .panel = op_panel,
+		.mark = op_mark,
 	};
 	now_ms = 500u;
 	link_ring_core_init(&L, window_mem, 0x1234u);
@@ -657,7 +687,8 @@ ZTEST(m7_boot, test_an_m7_that_already_runs_is_left_alone)
 ZTEST(m7_boot, test_the_release_comes_last_with_the_ring_and_the_session_ready)
 {
 	static const uint8_t want[] = { EV_STARTED_Q, EV_TCM_W, EV_TCM_R, EV_DDR, EV_TCM_W, EV_TCM_R,
-					EV_RELEASE };
+					EV_MARK + CLUSTER_TL_A53_WINDOW, EV_RELEASE,
+					EV_MARK + CLUSTER_TL_A53_M7_RELEASED };
 
 	STATUS->magic = M7_STATUS_MAGIC; /* the last boot's */
 	STATUS->heartbeat = 99u;
@@ -677,6 +708,92 @@ ZTEST(m7_boot, test_the_release_comes_last_with_the_ring_and_the_session_ready)
 	zassert_equal(HW.produced_at_release, 0u, "no frame is needed for the release");
 	zassert_equal(L.state, LINK_RING_STARTING);
 	zassert_equal(MB.released_ms, now_ms);
+}
+
+/* ============================================================ the timeline */
+
+/*
+ * The page both cores stamp. The A53 sets it up before the release: cleared
+ * (the last boot's stamps, the M7's among them), its header, the stamps this
+ * image took before the window was mapped and the loader's, the magic. After
+ * that the A53 writes its own stages only, each once.
+ */
+ZTEST(m7_boot, test_the_timeline_page_is_this_boots_when_the_m7_is_released)
+{
+	static const uint64_t loader[M7_BOOT_TL_LOADER_STAMPS] = { 11, 12, 13, 14, 15, 16, 17, 0 };
+
+	/* the last boot's page */
+	TLPAGE->magic = CLUSTER_BOOT_TIMELINE_MAGIC;
+	TLPAGE->a53[CLUSTER_TL_A53_FIRST_SHOWN] = 0xdead;
+	TLPAGE->m7[CLUSTER_TL_M7_MAIN] = 0xdead;
+	TLPAGE->m7[CLUSTER_TL_M7_BACKLIGHT] = 0xdead;
+
+	/* stamps taken before there is a window */
+	m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_ENTRY, 1000u);
+	m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_PANEL_START, 0u); /* a counter at 0 is still a stamp */
+	m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_ENTRY, 2000u);    /* once */
+	m7_boot_tl_mark_at(&TL, (enum cluster_tl_a53)CLUSTER_BOOT_TIMELINE_SLOTS, 5u); /* no such stage */
+	m7_boot_tl_loader(&TL, loader);
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_ENTRY], 0u, "nothing reaches the page before the attach");
+
+	zassert_equal(start(), M7_BOOT_STARTING);
+	zassert_equal(HW.tl_magic_at_release, CLUSTER_BOOT_TIMELINE_MAGIC, "the page is whole at the release");
+	zassert_equal(HW.tl_version_at_release, CLUSTER_BOOT_TIMELINE_VERSION);
+	zassert_equal(HW.tl_cntfrq_at_release, 8000000u);
+	zassert_equal(HW.tl_entry_at_release, 1000u, "with the stamps taken before the window was mapped");
+	zassert_not_equal(HW.tl_loaded_at_release, 0u, "and \"M7 loaded\"");
+	zassert_equal(HW.tl_m7_at_release, 0u, "the last boot's M7 stamps are gone before this M7 runs");
+
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_ENTRY], 1000u, "the first stamp of a stage stays");
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_PANEL_START], 1u);
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_FIRST_SHOWN], 0u, "the last boot's are gone");
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_LOADER_ENTRY], 11u);
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_LOADER_MAIN], 12u);
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_LOADER_READ], 13u);
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_LOADER_UNPACKED], 14u);
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_LOADER_JUMP], 15u);
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_LOADER_STORED_OK], 16u);
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_LOADER_DECODED], 17u);
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_LOADER_ZEROED], 0u, "a stage the loader did not reach");
+	zassert_true(TLPAGE->a53[CLUSTER_TL_A53_M7_RELEASED] > TLPAGE->a53[CLUSTER_TL_A53_WINDOW],
+		     "released after loaded");
+
+	/* a stage reached after the attach goes straight to the page */
+	m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_APP_FRAME1, 777u);
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_APP_FRAME1], 777u, "the stamp the M7 acts on");
+	m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_APP_FRAME1, 999u);
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_APP_FRAME1], 777u);
+
+	/* the M7 comes up: its stamp is its own, ours for it follows */
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_M7_UP], 0u);
+	(void)run(200);
+	zassert_not_equal(TLPAGE->m7[CLUSTER_TL_M7_MAIN], 0u);
+	zassert_true(TLPAGE->a53[CLUSTER_TL_A53_M7_UP] > TLPAGE->m7[CLUSTER_TL_M7_MAIN],
+		     "the status block is seen after the M7's main() wrote it");
+	zassert_equal(TLPAGE->magic, CLUSTER_BOOT_TIMELINE_MAGIC);
+}
+
+ZTEST(m7_boot, test_the_timeline_page_of_a_running_m7_is_not_cleared)
+{
+	HW.already_running = true;
+	TLPAGE->magic = CLUSTER_BOOT_TIMELINE_MAGIC;
+	TLPAGE->m7[CLUSTER_TL_M7_BACKLIGHT] = 4242u;
+	m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_ENTRY, 1000u);
+	zassert_equal(start(), M7_BOOT_FOREIGN);
+	zassert_equal(TLPAGE->m7[CLUSTER_TL_M7_BACKLIGHT], 4242u, "its stamps are its own");
+	zassert_equal(TLPAGE->a53[CLUSTER_TL_A53_ENTRY], 0u, "and this image writes none into its page");
+	zassert_is_null(TL.page);
+
+	/* without a timeline at all the start is the same */
+	setup(NULL);
+	ops.mark = NULL;
+	MB.m7_wait_ms = 3000u;
+	MB.panel_wait_ms = 1000u;
+	zassert_equal(m7_boot_core_start(&MB, &L, &ops, NULL, fx_blob, sizeof(fx_blob), now_ms),
+		      M7_BOOT_STARTING);
+	zassert_equal(TLPAGE->magic, 0u);
+	(void)run(300);
+	zassert_equal(MB.state, M7_BOOT_UP);
 }
 
 /* ====================================================== the M7 comes up */

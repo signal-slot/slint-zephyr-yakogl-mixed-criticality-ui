@@ -47,6 +47,7 @@
 #include <string.h>
 
 #include <m7_mem.h>
+#include "supervisor.h"
 #include "m7_boot.h"
 #include "m7_boot_core.h"
 #if defined(CONFIG_MCUI_PANEL_COLD)
@@ -80,6 +81,7 @@ BUILD_ASSERT(CONFIG_MCUI_M7_PANEL_WAIT_MS <= 1500,
 	     "the M7 must be stopped before its own first-frame deadline");
 
 static struct m7_boot MB;
+static struct m7_boot_tl TL;
 static mm_reg_t itcm, dtcm;
 static uint32_t load_ms;      /* what the load and the release took */
 static uint32_t started_after; /* the SiP "started" query right after the release */
@@ -91,6 +93,129 @@ static atomic_t report_due;
 #define REPORT_UP BIT(1)
 #define REPORT_SHOWN BIT(2)
 static bool backlight_settled;
+
+/* ---- the timeline ----------------------------------------------------------
+ *
+ * The clock is the SoC's system counter, which the M7 reads at SYSCNT_RD and
+ * this core as CNTPCT_EL0 (the kernel's own cycle counter is the virtual
+ * count; the two are the same number here, the offset being zero, but the
+ * page is defined by the physical one).
+ */
+static inline uint64_t cntpct(void)
+{
+	uint64_t v;
+
+	__asm__ volatile("isb; mrs %0, cntpct_el0" : "=r"(v) : : "memory");
+	return v;
+}
+
+static inline uint32_t cntfrq(void)
+{
+	uint64_t v;
+
+	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(v));
+	return (uint32_t)v;
+}
+
+void m7_boot_tl_mark(enum cluster_tl_a53 stage)
+{
+	m7_boot_tl_mark_at(&TL, stage, cntpct());
+}
+
+/*
+ * The Supervisor's own steps (timeline.c) as stages of the page. The names
+ * of the application's stages are yakogl's example's; what is stamped is the
+ * same moment of the rich UI:
+ *   UI_THREAD  the thread runs, about to set EGL up    APP_WINDOW
+ *   EGL        EGL is up: Slint's first frame begins   APP_EGL and APP_FRAME1
+ *   BUILT      the component is built, the values set  APP_BUILT
+ *   RENDERED   frame 1 recorded by the CPU side        APP_RENDERED
+ *   GPU_DONE   the GPU has finished it                 APP_SWAPPED
+ *   SENT       handed to the link                      FRAME1_DRAWN
+ *   SHOWN      the M7 reports it on the panel          FIRST_SHOWN
+ * APP_FRAME1 is the one the M7 firmware acts on: once it is set, the M7 no
+ * longer redraws its layer while it waits for frame 1, so that the frame
+ * does not arrive in the middle of a render (its main.c). MAIN, APP and
+ * VSYNC have no stage in the page.
+ */
+void m7_boot_tl_sup_mark(int point)
+{
+	const uint64_t now = cntpct();
+
+	switch (point) {
+	case SUP_TL_ENTRY:
+		m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_ENTRY, now);
+		break;
+	case SUP_TL_KERNEL:
+		m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_KERNEL_UP, now);
+		break;
+	case SUP_TL_UI_THREAD:
+		m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_APP_WINDOW, now);
+		break;
+	case SUP_TL_EGL:
+		m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_APP_EGL, now);
+		m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_APP_FRAME1, now);
+		break;
+	case SUP_TL_BUILT:
+		m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_APP_BUILT, now);
+		break;
+	case SUP_TL_RENDERED:
+		m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_APP_RENDERED, now);
+		break;
+	case SUP_TL_GPU_DONE:
+		m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_APP_SWAPPED, now);
+		break;
+	case SUP_TL_SENT:
+		m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_FRAME1_DRAWN, now);
+		break;
+	case SUP_TL_SHOWN:
+		m7_boot_tl_mark_at(&TL, CLUSTER_TL_A53_FIRST_SHOWN, now);
+		break;
+	default:
+		break;
+	}
+}
+
+/*
+ * The second-stage loader's own stamps (yakogl boot_stage2, src/main.c,
+ * BOOT_STAGE2_STAMP_PAGE): a page in the middle of the loader's RAM, dead
+ * once this image runs: a magic, a count, then eight counter values. Taken
+ * into the timeline, then the magic is cleared so that a later boot by
+ * another route does not read this one's.
+ */
+#define BS2_STAMP_ADDR 0x41000000u
+#define BS2_STAMP_MAGIC 0x54325342u /* 'BS2T' */
+
+static void tl_loader_stamps(void)
+{
+	uint8_t *va = NULL;
+	volatile uint32_t *w;
+
+	k_mem_map_phys_bare(&va, BS2_STAMP_ADDR, CONFIG_MMU_PAGE_SIZE,
+			    K_MEM_ARM_NORMAL_NC | K_MEM_PERM_RW);
+	if (va == NULL) {
+		return;
+	}
+	w = (volatile uint32_t *)va;
+	if (w[0] == BS2_STAMP_MAGIC && w[1] == M7_BOOT_TL_LOADER_STAMPS) {
+		uint64_t t[M7_BOOT_TL_LOADER_STAMPS];
+
+		for (unsigned int i = 0; i < M7_BOOT_TL_LOADER_STAMPS; i++) {
+			t[i] = ((volatile uint64_t *)(w + 2))[i];
+		}
+		m7_boot_tl_loader(&TL, t);
+		w[0] = 0u;
+	}
+	k_mem_unmap_phys_bare(va, CONFIG_MMU_PAGE_SIZE);
+}
+
+static void op_mark(void *ctx, enum cluster_tl_a53 stage)
+{
+	ARG_UNUSED(ctx);
+	m7_boot_tl_mark(stage);
+}
+
+/* ---- the hardware ---------------------------------------------------------- */
 
 static uint64_t sip_rproc(uint64_t op)
 {
@@ -243,6 +368,7 @@ static const struct m7_boot_ops ops = {
 	.tcm_read = op_tcm_read,
 	.release = op_release,
 	.stop = op_stop,
+	.mark = op_mark,
 #if defined(CONFIG_MCUI_PANEL_COLD)
 	.panel = op_panel,
 #endif
@@ -284,6 +410,12 @@ void m7_boot_start(struct link_ring *lr)
 	MB.lr = lr; /* op_started() reads the status block before the core has it */
 	MB.m7_wait_ms = CONFIG_MCUI_M7_WAIT_MS;
 	MB.panel_wait_ms = CONFIG_MCUI_M7_PANEL_WAIT_MS;
+	/* The timeline page: the loader's stamps join the ones taken since
+	 * this image's entry, and the start sets the page up with them all
+	 * before it releases the M7. */
+	tl_loader_stamps();
+	MB.tl = &TL;
+	MB.cntfrq = cntfrq();
 	device_map(&itcm, M7_ITCM_A53, M7_TCM_SIZE, K_MEM_CACHE_NONE);
 	device_map(&dtcm, M7_DTCM_A53, M7_TCM_SIZE, K_MEM_CACHE_NONE);
 
@@ -363,6 +495,48 @@ uint32_t m7_boot_panel_drops(void)
 	return MB.panel_drops;
 }
 
+/* A stamp of the page in microseconds of the system counter; 0: not reached. */
+static uint32_t tl_us(uint64_t ticks)
+{
+	const uint32_t hz = cntfrq();
+
+	return hz != 0u ? (uint32_t)(ticks * 1000000u / hz) : 0u;
+}
+
+/*
+ * The page, once the first frame is on the panel: what the Supervisor's own
+ * "[YKTL] a53" lines do not have. The loader's stages before this image, the
+ * stages only this route has, and the M7's own stamps, which nobody else can
+ * print (the M7 has no console on this carrier). All on one clock, the
+ * system counter SPL starts, so "m7 backlight" is the time from SPL's start
+ * of the counter to the first lit picture.
+ */
+static void tl_report(void)
+{
+	const volatile struct cluster_boot_timeline *p = TL.page;
+
+	if (p == NULL || p->magic != CLUSTER_BOOT_TIMELINE_MAGIC) {
+		return;
+	}
+	printk("[YKTL] loader us: entry %u main %u payload %u unpacked %u jump %u; stored-ok %u "
+	       "decoded %u zeroed %u\n",
+	       tl_us(p->a53[CLUSTER_TL_A53_LOADER_ENTRY]), tl_us(p->a53[CLUSTER_TL_A53_LOADER_MAIN]),
+	       tl_us(p->a53[CLUSTER_TL_A53_LOADER_READ]), tl_us(p->a53[CLUSTER_TL_A53_LOADER_UNPACKED]),
+	       tl_us(p->a53[CLUSTER_TL_A53_LOADER_JUMP]), tl_us(p->a53[CLUSTER_TL_A53_LOADER_STORED_OK]),
+	       tl_us(p->a53[CLUSTER_TL_A53_LOADER_DECODED]), tl_us(p->a53[CLUSTER_TL_A53_LOADER_ZEROED]));
+	printk("[YKTL] a53 route 3 us: panel start %u on %u; m7 loaded %u released %u status %u\n",
+	       tl_us(p->a53[CLUSTER_TL_A53_PANEL_START]), tl_us(p->a53[CLUSTER_TL_A53_PANEL_ON]),
+	       tl_us(p->a53[CLUSTER_TL_A53_WINDOW]), tl_us(p->a53[CLUSTER_TL_A53_M7_RELEASED]),
+	       tl_us(p->a53[CLUSTER_TL_A53_M7_UP]));
+	printk("[YKTL] m7 us: main %u layer %u loop %u prerendered %u frame %u rendered %u composed %u "
+	       "latched %u backlight %u\n",
+	       tl_us(p->m7[CLUSTER_TL_M7_MAIN]), tl_us(p->m7[CLUSTER_TL_M7_LAYER_READY]),
+	       tl_us(p->m7[CLUSTER_TL_M7_LOOP]), tl_us(p->m7[CLUSTER_TL_M7_PRERENDERED]),
+	       tl_us(p->m7[CLUSTER_TL_M7_FIRST_FRAME]), tl_us(p->m7[CLUSTER_TL_M7_FRAME1_RENDERED]),
+	       tl_us(p->m7[CLUSTER_TL_M7_FIRST_COMPOSE]), tl_us(p->m7[CLUSTER_TL_M7_FIRST_LATCH]),
+	       tl_us(p->m7[CLUSTER_TL_M7_BACKLIGHT]));
+}
+
 void m7_boot_report(void)
 {
 	const uint32_t due = (uint32_t)atomic_clear(&report_due);
@@ -407,6 +581,7 @@ void m7_boot_report(void)
 		printk("[YKM7] first frame on the panel +%u ms after the release: lcdif_flags 0x%x, "
 		       "ring_verdict %u\n",
 		       MB.first_shown_ms, st->lcdif_flags, st->ring_verdict);
+		tl_report();
 	}
 }
 

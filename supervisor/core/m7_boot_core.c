@@ -67,6 +67,11 @@ _Static_assert(M7_CTRL_ADDR >= M7_UNCACHED_BASE &&
 _Static_assert(M7_RAMLOG_ADDR + M7_RAMLOG_SIZE <= M7_RING_ADDR,
 	       "the console ring ends below the frame ring");
 
+_Static_assert(CLUSTER_BOOT_TIMELINE_ADDR >= M7_A53_FAULT_ADDR + M7_A53_FAULT_SIZE &&
+		       CLUSTER_BOOT_TIMELINE_ADDR + sizeof(struct cluster_boot_timeline) <=
+			       M7_UNCACHED_BASE + M7_UNCACHED_SIZE,
+	       "the timeline page is in the M7's non-cacheable window, after the fault page");
+
 /* ---- CRC-32 ------------------------------------------------------------- */
 
 uint32_t m7_boot_crc32(uint32_t crc, const uint8_t *data, size_t len)
@@ -278,6 +283,74 @@ static enum m7_boot_reason place(struct m7_boot *mb, const struct m7_blob_header
 	return M7_BOOT_OK;
 }
 
+/* ---- the timeline ---------------------------------------------------------- */
+
+void m7_boot_tl_mark_at(struct m7_boot_tl *tl, enum cluster_tl_a53 stage, uint64_t counter)
+{
+	if ((unsigned int)stage >= CLUSTER_BOOT_TIMELINE_SLOTS || tl->a53[stage] != 0u) {
+		return;
+	}
+	/* 0 is "not reached": a counter that reads 0 is stamped as 1 */
+	tl->a53[stage] = counter != 0u ? counter : 1u;
+	if (tl->page != NULL) {
+		tl->page->a53[stage] = tl->a53[stage];
+	}
+}
+
+void m7_boot_tl_attach(struct m7_boot_tl *tl, void *window, uint32_t cntfrq)
+{
+	volatile struct cluster_boot_timeline *page =
+		(volatile struct cluster_boot_timeline *)((uint8_t *)window +
+							 (CLUSTER_BOOT_TIMELINE_ADDR -
+							  M7_UNCACHED_BASE));
+	volatile uint32_t *w = (volatile uint32_t *)page;
+
+	/* The last boot's page stops being one first, then goes. */
+	page->magic = 0u;
+	CLUSTER_FRAME_RING_BARRIER();
+	for (size_t i = 0; i < sizeof(*page) / 4u; i++) {
+		w[i] = 0u;
+	}
+	page->version = CLUSTER_BOOT_TIMELINE_VERSION;
+	page->cntfrq = cntfrq;
+	/*
+	 * From here a stamp goes to the page as well. Set before the copy:
+	 * a stage stamped on another thread during it is either in a53[]
+	 * when the copy gets there or finds the page and writes it itself.
+	 */
+	tl->page = page;
+	for (unsigned int i = 0; i < CLUSTER_BOOT_TIMELINE_SLOTS; i++) {
+		if (tl->a53[i] != 0u) {
+			page->a53[i] = tl->a53[i];
+		}
+	}
+	CLUSTER_FRAME_RING_BARRIER();
+	page->magic = CLUSTER_BOOT_TIMELINE_MAGIC;
+}
+
+void m7_boot_tl_loader(struct m7_boot_tl *tl, const uint64_t t[M7_BOOT_TL_LOADER_STAMPS])
+{
+	static const enum cluster_tl_a53 at[M7_BOOT_TL_LOADER_STAMPS] = {
+		CLUSTER_TL_A53_LOADER_ENTRY,     CLUSTER_TL_A53_LOADER_MAIN,
+		CLUSTER_TL_A53_LOADER_READ,      CLUSTER_TL_A53_LOADER_UNPACKED,
+		CLUSTER_TL_A53_LOADER_JUMP,      CLUSTER_TL_A53_LOADER_STORED_OK,
+		CLUSTER_TL_A53_LOADER_DECODED,   CLUSTER_TL_A53_LOADER_ZEROED,
+	};
+
+	for (unsigned int i = 0; i < M7_BOOT_TL_LOADER_STAMPS; i++) {
+		if (t[i] != 0u) {
+			m7_boot_tl_mark_at(tl, at[i], t[i]);
+		}
+	}
+}
+
+static void mark(const struct m7_boot *mb, enum cluster_tl_a53 stage)
+{
+	if (mb->ops->mark != NULL) {
+		mb->ops->mark(mb->ctx, stage);
+	}
+}
+
 /* ---- the start ------------------------------------------------------------ */
 
 static volatile struct m7_control *control_of(const struct m7_boot *mb)
@@ -297,12 +370,16 @@ enum m7_boot_state m7_boot_core_start(struct m7_boot *mb, struct link_ring *lr,
 				      size_t avail, uint32_t now_ms)
 {
 	const uint32_t m7_wait_ms = mb->m7_wait_ms, panel_wait_ms = mb->panel_wait_ms;
+	struct m7_boot_tl *const tl = mb->tl;
+	const uint32_t cntfrq = mb->cntfrq;
 	struct m7_blob_header h;
 	enum m7_boot_reason why;
 
 	memset(mb, 0, sizeof(*mb));
 	mb->m7_wait_ms = m7_wait_ms;
 	mb->panel_wait_ms = panel_wait_ms;
+	mb->tl = tl;
+	mb->cntfrq = cntfrq;
 	mb->ops = ops;
 	mb->ctx = ctx;
 	mb->lr = lr;
@@ -324,6 +401,12 @@ enum m7_boot_state m7_boot_core_start(struct m7_boot *mb, struct link_ring *lr,
 	 * whatever status block and page are there are a dead M7's. */
 	((volatile struct m7_status *)lr->status)->magic = 0u;
 	lr->page->magic = 0u;
+	/* And the timeline page is this boot's: the M7 writes its half of it
+	 * from its first instruction of main(), so before the release, and
+	 * only now that no M7 runs (the attach clears the M7's stamps). */
+	if (tl != NULL) {
+		m7_boot_tl_attach(tl, (void *)lr->window, cntfrq);
+	}
 
 	why = m7_blob_check(blob, avail, &h, &mb->fail_at);
 	if (why != M7_BOOT_OK) {
@@ -338,6 +421,7 @@ enum m7_boot_state m7_boot_core_start(struct m7_boot *mb, struct link_ring *lr,
 	if (why != M7_BOOT_OK) {
 		return held(mb, why);
 	}
+	mark(mb, CLUSTER_TL_A53_WINDOW);
 
 	/* The session, then one beat, then the release: at the M7's first
 	 * look the ring is this boot's and alive. */
@@ -347,6 +431,7 @@ enum m7_boot_state m7_boot_core_start(struct m7_boot *mb, struct link_ring *lr,
 		control_of(mb)->a53_session = 0u;
 		return held(mb, M7_BOOT_RELEASE_FAILED);
 	}
+	mark(mb, CLUSTER_TL_A53_M7_RELEASED);
 	link_ring_core_m7_released(lr);
 	mb->released_ms = now_ms;
 	mb->state = M7_BOOT_STARTING;
@@ -380,6 +465,7 @@ uint32_t m7_boot_core_poll(struct m7_boot *mb, uint32_t now_ms)
 		if (!mb->status_seen && st->magic == M7_STATUS_MAGIC) {
 			mb->status_seen = true;
 			mb->status_ms = since;
+			mark(mb, CLUSTER_TL_A53_M7_UP);
 			ev |= M7_BOOT_EV_STATUS;
 		}
 		if (mb->lr->state == LINK_RING_UP) {

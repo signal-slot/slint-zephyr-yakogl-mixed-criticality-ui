@@ -40,6 +40,11 @@ void sup_timeline_mark(enum sup_tl point)
 {
 	if (s_at[point] == 0U) {
 		s_at[point] = k_cycle_get_64();
+#if defined(CONFIG_MCUI_M7_BOOT)
+		/* ...and into the page the M7 reads (m7_boot.c), for the
+		 * steps that are stages of the cold-start timeline. */
+		m7_boot_tl_sup_mark(point);
+#endif
 	}
 }
 

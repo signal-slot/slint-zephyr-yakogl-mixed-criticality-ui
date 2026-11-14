@@ -73,7 +73,10 @@
  *                     panel, has either taken too long (the M7 is stopped).
  *   a frame           is held back until the panel runs: the M7 flips to
  *                     the first frame it finds, and a flip reads the LCDIF.
- * Without the option nothing here starts an M7 or looks at a panel.
+ * Without the option nothing here starts an M7 or looks at a panel. The same
+ * file writes the A53's stamps of the boot timeline page
+ * (<cluster/boot_timeline.h>, inside the window mapped here), from the steps
+ * timeline.c takes.
  *
  * Not here yet, and where each will hook in:
  *   an A53 restart    platform_link_init() always sets the ring up anew. A
@@ -82,12 +85,9 @@
  *                     first publish, and render first into buffers the M7 is
  *                     not holding; link_ring_core_buffers() hands out all
  *                     four in order. The power page (<cluster/a53_power.h>)
- *                     is inside the window mapped here.
- *   timeline stamps   the boot timeline page (<cluster/boot_timeline.h>) is
- *                     inside the window too. The Supervisor's stamps are
- *                     taken in timeline.c (sup_timeline_mark()) and printed
- *                     only; nothing writes them to the page, and the M7's
- *                     use of the A53's "frame 1" stamp finds none.
+ *                     is inside the window mapped here. m7_boot.c already
+ *                     does its part: an M7 it finds running is left alone
+ *                     and nothing is loaded or cleared.
  */
 #include "supervisor.h"
 #include "link_ring_core.h"
