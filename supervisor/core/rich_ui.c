@@ -41,8 +41,15 @@
  *
  * "The R5F" above is whoever is behind the platform link (platform_link_*,
  * supervisor.h): the hand-over, the vsync pacing and the snapshot all go
- * through it. With the stub link (link_none.c, the i.MX8MP until its frame
- * ring exists) there is no consumer: every frame is rendered, handed to the
+ * through it. On the i.MX8MP it is the M7 behind the frame ring
+ * (link_ring.c): the buffers are the ring's, in the M7's carve-out; a frame
+ * handed over is published; the M7 blends its safety layer into that buffer
+ * and flips the panel to it, and the sequence number it writes back is the
+ * vsync report and the "on screen" the buffer rule waits for. The M7 has no
+ * plane to hide: the frame with app_alive = 0 makes it fall back to its own
+ * picture, as when the A53 is gone. Its page carries the vehicle only, so
+ * the scene is always the meter cluster there. With the stub link
+ * (link_none.c) there is no consumer: every frame is rendered, handed to the
  * link and dropped there, the loop is paced by the compositor's timer, and
  * the snapshot is empty (the cluster at rest with every value invalid).
  */

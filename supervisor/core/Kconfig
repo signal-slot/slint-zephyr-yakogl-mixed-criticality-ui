@@ -53,7 +53,7 @@ config MCUI_GPU_GL
 
 config MCUI_RICH_UI_SLINT
 	bool "Rich UI: the Slint cluster and medical monitor drawn by the GPU inside the Supervisor"
-	depends on MCUI_GPU_GL && (MCUI_LINK_IPM || MCUI_LINK_NONE)
+	depends on MCUI_GPU_GL && (MCUI_LINK_IPM || MCUI_LINK_RING || MCUI_LINK_NONE)
 	help
 	  Slint's FemtoVG renderer needs the whole OpenGL ES 2.0 API in its own
 	  address space, so it runs trusted, in the Supervisor (core/rich_ui.c),
@@ -67,9 +67,10 @@ config MCUI_RICH_UI_SLINT
 	  drawn (the UI's standalone property is off). Needs yakogl's two Zephyr
 	  modules (driver/ for the GPU driver and the root for YakoGL,
 	  MCUI_GPU_GL); build with -DSLINT_NOSTD_DIR and -DNOSTD_PATCH_DIR (see
-	  core/rich_ui.cmake). The frames go out through the platform link:
-	  to the R5F with MCUI_LINK_IPM; with MCUI_LINK_NONE they are rendered
-	  and dropped.
+	  core/rich_ui.cmake). The frames go out through the platform link,
+	  which also provides the buffers they are rendered into: to the R5F
+	  with MCUI_LINK_IPM; to the M7 through the frame ring with
+	  MCUI_LINK_RING; with MCUI_LINK_NONE they are rendered and dropped.
 
 if MCUI_RICH_UI_SLINT
 
@@ -180,11 +181,29 @@ config MCUI_LINK_IPM
 	bool "Mailbox + shared memory to the R5F (hardware)"
 	depends on IPM
 
+config MCUI_LINK_RING
+	bool "Frame ring in shared memory to the M7 (Verdin iMX8M Plus)"
+	depends on BOARD_VERDIN_IMX8MP
+	help
+	  The Supervisor is the producer of the frame ring
+	  (include/cluster/frame_ring.h) to the Cortex-M7 firmware
+	  platform/fw_imx8mp: core/link_ring.c maps the M7's non-cacheable
+	  window (platform/fw_imx8mp/src/m7_mem.h) and core/link_ring_core.c
+	  publishes the rich UI's frames into it, beats the heartbeat, reads
+	  the vehicle state from the M7's page as the snapshot, and paces the
+	  frame loop on the sequence number the M7 reports as shown. The
+	  frames are rendered into the A53's four buffers in the M7's
+	  carve-out. There is no mailbox: a thread reads the window every
+	  MCUI_LINK_RING_POLL_US. Without a running M7 of the same map the
+	  frames are dropped and counted and the snapshot is invalid
+	  (`mcui stats` says which). This link does not start the M7 and does
+	  not bring the panel up.
+
 config MCUI_LINK_NONE
 	bool "No platform firmware connected (stub: nothing sent, nothing received)"
 	help
-	  For a target whose link to the MCU core is not written yet (the
-	  Verdin iMX8M Plus: the frame ring to the M7). core/link_none.c
+	  For a target without the MCU core on the other side (the Verdin
+	  iMX8M Plus without its M7; its link is MCUI_LINK_RING). core/link_none.c
 	  discards heartbeats, application status and frames, and its
 	  snapshot is all zeroes (every sensor invalid, the cluster scene, no
 	  ECG). The Supervisor, the applications and the rich UI run; nothing
@@ -192,6 +211,28 @@ config MCUI_LINK_NONE
 	  simulation: MCUI_LINK_SIM is the one that runs the platform core.
 
 endchoice
+
+if MCUI_LINK_RING
+
+config MCUI_LINK_RING_POLL_US
+	int "Period at which the frame-ring link reads the M7's window (us)"
+	default 500
+	range 100 10000
+	help
+	  The M7 raises no interrupt: it writes the sequence number of the
+	  frame on the panel, its heartbeat and the vehicle state into shared
+	  memory, and a thread of the link reads them at this period. It is
+	  the latency of the vsync the rich UI paces on, out of a 16.5 ms
+	  frame.
+
+config MCUI_LINK_RING_PRIORITY
+	int "Priority of the frame-ring link's thread"
+	default 4
+	help
+	  Above the rich UI and the compositor, which wait for the vsync this
+	  thread reports. A poll is a handful of reads.
+
+endif # MCUI_LINK_RING
 
 config MCUI_SD_STORE
 	bool "SD card application store (A/B, rollback, app data)"

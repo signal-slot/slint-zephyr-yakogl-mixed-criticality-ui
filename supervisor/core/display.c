@@ -49,6 +49,11 @@ BUILD_ASSERT(CONFIG_KERNEL_VM_BASE == CONFIG_SRAM_BASE_ADDRESS,
 /* The QEMU ramfb (and most DSS configurations) take 32-bit pixels. */
 static uint32_t out_argb[FB_PIXELS] __aligned(64);
 #endif
+#if defined(CONFIG_MCUI_LINK_RING)
+/* The last wait ended on a vsync the frame-ring link reported: the M7 is
+ * showing this image's frames, and the loop is paced by its flips. */
+static bool ring_paced;
+#endif
 static struct app_slot *focus;
 static struct display_stats stats;
 static K_SEM_DEFINE(vsync_sem, 0, 1);
@@ -122,6 +127,10 @@ uint32_t display_hw_seq_shown(void)
 {
 #if defined(CONFIG_MCUI_LINK_IPM)
 	return hw_seq_shown;
+#elif defined(CONFIG_MCUI_LINK_RING)
+	/* What the M7 wrote back into the frame ring, in the sender's
+	 * numbering (link_ring.c). */
+	return platform_link_ring_seq_shown();
 #elif defined(CONFIG_MCUI_LINK_NONE)
 	/* The stub link drops every frame: none is ever on a screen, so every
 	 * seq handed over counts as gone and its buffer is free again. */
@@ -270,6 +279,17 @@ static void comp_thread_fn(void *a, void *b, void *c)
 		 * late vsync never doubles a frame
 		 */
 		hw_paced = k_sem_take(&vsync_sem, K_MSEC(3000 / CONFIG_MCUI_DISPLAY_FPS)) == 0;
+#elif defined(CONFIG_MCUI_LINK_RING)
+		/* Paced by the M7 while it shows this image's frames: each
+		 * frame it puts on the panel is a vsync report (link_ring.c),
+		 * with the same long fallback as above. The M7 reports nothing
+		 * while it has no frame to show (no M7, the application down,
+		 * the first frame not out yet); a wait that ended without a
+		 * report is followed by the plain timer, so the loop keeps the
+		 * panel's rate until the reports come. */
+		ring_paced = k_sem_take(&vsync_sem,
+					K_MSEC((ring_paced ? 3000 : 1000) /
+					       CONFIG_MCUI_DISPLAY_FPS)) == 0;
 #else
 		/* no vsync source (QEMU / simulator): plain timer */
 		(void)k_sem_take(&vsync_sem, K_MSEC(1000 / CONFIG_MCUI_DISPLAY_FPS));
@@ -285,6 +305,12 @@ void display_vsync_notify(uint32_t app_seq_shown)
 		sup_timeline_mark(SUP_TL_SHOWN);
 	}
 	hw_seq_shown = app_seq_shown;
+#elif defined(CONFIG_MCUI_LINK_RING)
+	/* The link keeps the seq itself (display_hw_seq_shown() asks it): a
+	 * report here is always a frame of this image on the panel. */
+	ARG_UNUSED(app_seq_shown);
+	sup_timeline_mark(SUP_TL_VSYNC);
+	sup_timeline_mark(SUP_TL_SHOWN);
 #else
 	ARG_UNUSED(app_seq_shown);
 #endif

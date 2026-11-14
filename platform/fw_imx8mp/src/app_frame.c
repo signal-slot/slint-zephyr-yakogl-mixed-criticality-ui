@@ -49,7 +49,7 @@
  * placed at absolute pixel coordinates, so a frame of another size would move
  * it relative to what is underneath it.
  */
-#define APP_FRAME_FORMAT_XRGB8888 0x7u
+#define APP_FRAME_FORMAT_XRGB8888 CLUSTER_FRAME_RING_FMT_XRGB8888
 
 bool app_frame_addr_ok(uint64_t pa, uint32_t height, uint32_t stride_bytes)
 {

@@ -124,6 +124,14 @@
 #define M7_FB_SCANOUT0_ADDR (M7_FB_SAFETY_ADDR + 2u * M7_FB_STRIDE)
 #define M7_FB_SCANOUT1_ADDR (M7_FB_SAFETY_ADDR + 3u * M7_FB_STRIDE)
 /*
+ * The A53's own frame buffers (the map above): four, one M7_FB_STRIDE apart,
+ * from the first address above the M7's scan-out pair up to the background
+ * picture. The producer renders into them and names them in the frame ring;
+ * src/app_frame.c admits them by its window rule, not by these names.
+ */
+#define M7_FB_A53_ADDR (M7_FB_SAFETY_ADDR + 4u * M7_FB_STRIDE)
+#define M7_FB_A53_COUNT 4u
+/*
  * The background picture: above the A53's four frame buffers (which end at
  * 0x8300_8000), so neither side has to move anything. The A53 never names it
  * as a frame -- src/app_frame.c refuses one that overlaps it -- because the

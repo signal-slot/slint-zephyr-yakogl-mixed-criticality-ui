@@ -68,6 +68,16 @@ extern "C" {
  */
 #define CLUSTER_FRAME_RING_TIMEOUT_MS 1500u
 
+/*
+ * struct cluster_frame.format in a slot, and struct cluster_background.format:
+ * the one format the ring carries. 32 bits a pixel, B, G, R, X in memory, X
+ * ignored by the panel. The number is the ring's own (the M7 refuses any
+ * other, platform/fw_imx8mp/src/app_frame.c); it is not the AM62P DSS's code
+ * for this layout (CLUSTER_FRAME_FMT_XRGB8888 in ipc.h, which that link
+ * carries), so a producer that also speaks the AM62P's protocol translates.
+ */
+#define CLUSTER_FRAME_RING_FMT_XRGB8888 0x7u
+
 struct cluster_frame_ring {
 	uint32_t magic;    /* CLUSTER_FRAME_RING_MAGIC once the A53 has attached */
 	uint32_t version;  /* CLUSTER_FRAME_RING_VERSION */

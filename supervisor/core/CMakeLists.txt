@@ -35,6 +35,19 @@ endif()
 target_sources_ifdef(CONFIG_MCUI_LINK_SIM app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/link_sim.c)
 target_sources_ifdef(CONFIG_MCUI_LINK_IPM app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/link_ipm.c)
 target_sources_ifdef(CONFIG_MCUI_LINK_NONE app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/link_none.c)
+# The frame ring to the i.MX8MP's M7: the Zephyr half and the protocol half
+# (the latter also built on the host, tests/link_ring). Both read the M7's
+# memory map from its firmware's own header instead of restating it.
+if(CONFIG_MCUI_LINK_RING)
+  target_sources(app PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/link_ring.c
+    ${CMAKE_CURRENT_LIST_DIR}/link_ring_core.c
+  )
+  set_property(SOURCE
+    ${CMAKE_CURRENT_LIST_DIR}/link_ring.c
+    ${CMAKE_CURRENT_LIST_DIR}/link_ring_core.c
+    TARGET_DIRECTORY app APPEND PROPERTY INCLUDE_DIRECTORIES ${MCUI_ROOT}/platform/fw_imx8mp/src)
+endif()
 target_sources_ifdef(CONFIG_MCUI_R5_BOOT app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/r5_boot.c)
 target_sources_ifdef(CONFIG_MCUI_TEXT_GUARD app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/text_guard.c)
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_BINARY_DIR})

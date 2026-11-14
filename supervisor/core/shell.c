@@ -173,6 +173,12 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 #if defined(CONFIG_MCUI_LINK_NONE)
 	shell_print(sh, "link: none (stub), frames dropped=%u", platform_link_frames_dropped());
 #endif
+#if defined(CONFIG_MCUI_LINK_RING)
+	char ring_line[256];
+
+	platform_link_ring_describe(ring_line, sizeof(ring_line));
+	shell_print(sh, "%s", ring_line);
+#endif
 	return 0;
 }
 

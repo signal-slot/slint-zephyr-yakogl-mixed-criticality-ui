@@ -164,7 +164,7 @@ void sup_timeline_mark(enum sup_tl point);
 /* Print the stamps once the first frame is shown; called from main()'s loop. */
 void sup_timeline_report(void);
 
-/* ---- platform link (link_sim.c / link_ipm.c / link_none.c) ---- */
+/* ---- platform link (link_sim.c / link_ipm.c / link_ring.c / link_none.c) ---- */
 int platform_link_init(void);
 void platform_link_send_heartbeat(uint32_t counter, uint32_t sup_state);
 void platform_link_send_app_status(const struct cluster_app_status *st);
@@ -175,6 +175,8 @@ void platform_link_send_frame(const struct cluster_frame *f);
  * because the link knows where the other side can scan a frame from. On the
  * AM62P the R5F points its DSS plane at any DDR address, so the buffers are
  * this image's own memory (link_ipm.c; the same for the stub, link_none.c).
+ * The i.MX8MP's M7 scans frames out of its own carve-out, so there they are
+ * the ring's buffers at their fixed addresses (link_ring.c).
  * Writes up to `max` physical addresses of buffers of width x height
  * XRGB8888 pixels, rows tightly packed (stride width * 4), into pa[] and
  * returns how many, or a negative errno when the link has none of that
@@ -185,8 +187,9 @@ void platform_link_send_frame(const struct cluster_frame *f);
 #define PLATFORM_LINK_FRAME_BUFS 4
 int platform_link_frame_buffers(uint32_t width, uint32_t height, uint64_t *pa, unsigned int max);
 /* A frame with a seq below this one is off the screen and its buffer may be
- * drawn into again: the seq the R5F last reported on screen (link_ipm.c), or
- * UINT32_MAX where nothing takes the frames (link_none.c). display.c. */
+ * drawn into again: the seq the R5F last reported on screen (link_ipm.c), the
+ * one the M7 did (link_ring.c), or UINT32_MAX where nothing takes the frames
+ * (link_none.c). display.c. */
 uint32_t display_hw_seq_shown(void);
 /* Rich UI: the Slint cluster and medical monitor drawn by the GPU in the Supervisor
  * (core/rich_ui.c, the crate supervisor/rich_ui) */
@@ -212,8 +215,14 @@ void display_push_touch(int type, int x, int y);
 void display_vsync_notify(uint32_t app_seq_shown);
 /* hardware link transmit diagnostics (link_ipm.c) */
 void platform_link_get_tx_stats(uint32_t *pushes_failed, uint32_t *kicks_failed);
-/* frames handed over and dropped because nothing takes them (link_none.c) */
+/* frames handed over and dropped because nothing takes them (link_none.c;
+ * link_ring.c while no M7 of its map runs) */
 uint32_t platform_link_frames_dropped(void);
+/* frame-ring link (link_ring.c): the sender's seq of the frame the M7 last
+ * reported on the panel (UINT32_MAX before the first publish), and the
+ * link's state and counters as one line for `mcui stats` */
+uint32_t platform_link_ring_seq_shown(void);
+void platform_link_ring_describe(char *buf, size_t len);
 struct display_stats {
 	uint32_t composited_frames;
 	uint32_t app_frames_used;

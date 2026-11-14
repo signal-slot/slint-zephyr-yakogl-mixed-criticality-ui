@@ -1,0 +1,267 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Platform link, frame-ring backend: the Supervisor as the producer of the
+ * frame ring to the Cortex-M7 safety core (Verdin iMX8M Plus, "route 3").
+ *
+ * The M7 firmware (platform/fw_imx8mp) owns the panel. It takes the newest
+ * frame the ring names, blends its safety layer into that buffer, flips the
+ * LCDIF to it and writes the frame's sequence number back as `shown`
+ * (<cluster/frame_ring.h>). Both cores see the M7's non-cacheable window in
+ * DDR; there is no mailbox and no interrupt, so what the AM62P link receives
+ * as messages this one reads from the window on a timer.
+ *
+ * This file is the Zephyr half: it maps the window, runs the thread that
+ * looks at the M7, and is the platform_link_* API. What is published, what is
+ * believed of the M7 and which frame counts as shown are link_ring_core.c,
+ * which runs on the host against the M7's consumer (tests/link_ring).
+ *
+ * The AM62P link's messages and what they are here:
+ *   HEARTBEAT   the ring's `a53_alive`, +1 per call (the Supervisor's main
+ *               loop, every 100 ms). The count is all the M7 takes: the
+ *               supervisor state and the uptime have no place in the ring.
+ *   APP_STATUS  no counterpart. The M7 knows of the application only through
+ *               `app_alive` in each frame, which the rich UI sets from the
+ *               state of the slot; the id, the fault and restart counts go
+ *               nowhere.
+ *   FRAME       a slot of the ring: address, geometry, the ring's format
+ *               code, app_alive. The ring numbers it; the sender's number is
+ *               kept beside it for the answer to display_hw_seq_shown(). A
+ *               frame with app_alive 0 and no buffer (the "hide") is
+ *               published as it is and refused by the M7's address rule,
+ *               which gives its fallback picture (link_ring_core.c, frame_ok).
+ *   INPUTS      no counterpart: the M7's inputs are its own (its drive cycle,
+ *               its control block). The shell's `plat` command is not built.
+ *   SNAPSHOT    the M7's vehicle page, read here (link_ring_core.c has the
+ *               field table). The scene, the patient's values and
+ *               input_gen are not in the page and are reported absent.
+ *   ECG_BLOCK   no counterpart: platform_link_ecg_read() never has a block.
+ *   TOUCH       no counterpart: the touch controller is the M7's and it
+ *               sends no events.
+ *   VSYNC       a change of the ring's `shown`: the M7 writes it when its
+ *               flip to a frame of ours has latched, so each change is one
+ *               panel vsync with a newer frame on it. Seen by the poll thread
+ *               within MCUI_LINK_RING_POLL_US.
+ *
+ * The frame buffers are the ring's, not this image's: the A53's four in the
+ * M7's carve-out (m7_mem.h, M7_FB_A53_ADDR). The rich UI asks for them
+ * (platform_link_frame_buffers()) and gives their physical addresses to EGL,
+ * which imports each as a render target: on the Vivante, YakoGL's
+ * eglCreateWindowSurface maps a window's `phys` through the GPU driver's
+ * gc_render_map_phys(), into the GPU's address space and, for read-back, as
+ * Normal non-cacheable memory for the CPU. This is the mechanism yakogl's own
+ * route-3 producer renders into the same buffers with. This file maps none of
+ * them and never touches a pixel: a second CPU mapping with other attributes
+ * would alias the driver's, and the GPU writes DDR directly, so there is
+ * nothing in this core's caches to flush before a publish. The M7 blends into
+ * a published buffer (`consumer_writes`), so a sender must redraw every frame
+ * in full; the rich UI does.
+ *
+ * Without an M7 (none started, a dead one's remains in DDR, or one that runs
+ * another map) nothing hangs: frames are dropped and counted, the snapshot is
+ * invalid, every buffer is free, the heartbeat goes on, and `mcui stats`
+ * says which of these it is. Nothing here starts the M7.
+ *
+ * Not here yet, and where each will hook in:
+ *   starting the M7   in platform_link_init(), after link_ring_core_init():
+ *                     the ring is set up and has this boot's session
+ *                     (L.session) by then, which is what the M7's control
+ *                     block takes as `a53_session` before it is released.
+ *                     Frames are published only once the M7's heartbeat
+ *                     moves; publishing frame 1 before the release, as
+ *                     yakogl's producer does, needs one more state in
+ *                     link_ring_core.c that publishes like LINK_RING_LOST.
+ *   the panel         before the M7 is released, or at the latest before the
+ *                     first frame is published (link_ring_core_send_frame()
+ *                     returning true for the first time): the M7 touches the
+ *                     LCDIF only to flip, and flips once it has a frame.
+ *   an A53 restart    platform_link_init() always sets the ring up anew. A
+ *                     restart under a running M7 has to adopt the ring it
+ *                     finds (its counters and session), beat only after its
+ *                     first publish, and render first into buffers the M7 is
+ *                     not holding; link_ring_core_buffers() hands out all
+ *                     four in order. The power page (<cluster/a53_power.h>)
+ *                     is inside the window mapped here.
+ *   timeline stamps   the boot timeline page (<cluster/boot_timeline.h>) is
+ *                     inside the window too. The Supervisor's stamps are
+ *                     taken in timeline.c (sup_timeline_mark()) and printed
+ *                     only; nothing writes them to the page, and the M7's
+ *                     use of the A53's "frame 1" stamp finds none.
+ */
+#include "supervisor.h"
+#include "link_ring_core.h"
+#include <m7_mem.h>
+#include <zephyr/kernel/mm.h>
+#include <zephyr/logging/log.h>
+#include <stdio.h>
+#include <string.h>
+
+LOG_MODULE_REGISTER(plat_ring, CONFIG_MCUI_LOG_LEVEL);
+
+/* The ring is single-producer and the core's state has one owner at a time:
+ * the heartbeat (main), the frames (rich UI), the snapshot (applications) and
+ * the poll thread all go through this lock. Nothing under it blocks. */
+static struct k_spinlock lock;
+static struct link_ring L;
+static bool mapped;             /* the window is mapped and the ring set up */
+static uint32_t unmapped_drops; /* frames handed over without a window */
+
+static struct k_thread poll_thread;
+static K_THREAD_STACK_DEFINE(poll_stack, 4096);
+
+/* The M7's non-cacheable window: its status and control blocks, the ring and
+ * its page. Normal non-cacheable, as the M7's MPU has it and as yakogl's
+ * producer mapped it, so neither core flushes for the other. */
+static void *map_window(void)
+{
+	uint8_t *va = NULL;
+
+#ifdef K_MEM_ARM_NORMAL_NC
+	k_mem_map_phys_bare(&va, M7_UNCACHED_BASE, M7_UNCACHED_SIZE,
+			    K_MEM_ARM_NORMAL_NC | K_MEM_PERM_RW);
+#else
+	k_mem_map_phys_bare(&va, M7_UNCACHED_BASE, M7_UNCACHED_SIZE,
+			    K_MEM_CACHE_NONE | K_MEM_PERM_RW);
+#endif
+	return va;
+}
+
+static void poll_thread_fn(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+	for (;;) {
+		k_spinlock_key_t key = k_spin_lock(&lock);
+		const uint32_t ev = link_ring_core_poll(&L, k_uptime_get_32());
+		const enum link_ring_state state = L.state;
+		const uint32_t shown = L.shown;
+
+		k_spin_unlock(&lock, key);
+		if ((ev & LINK_RING_EV_STATE) != 0u) {
+			if (state == LINK_RING_UP) {
+				LOG_INF("frame ring: %s", link_ring_state_str(state));
+			} else {
+				LOG_WRN("frame ring: %s", link_ring_state_str(state));
+			}
+		}
+		if ((ev & LINK_RING_EV_SNAPSHOT) != 0u) {
+			app_post_event_all(CLUSTER_EV_SENSOR);
+		}
+		if ((ev & LINK_RING_EV_VSYNC) != 0u) {
+			display_vsync_notify(shown);
+		}
+		k_sleep(K_USEC(CONFIG_MCUI_LINK_RING_POLL_US));
+	}
+}
+
+void platform_link_send_heartbeat(uint32_t counter, uint32_t sup_state)
+{
+	ARG_UNUSED(counter);
+	ARG_UNUSED(sup_state);
+	if (mapped) {
+		k_spinlock_key_t key = k_spin_lock(&lock);
+
+		link_ring_core_heartbeat(&L);
+		k_spin_unlock(&lock, key);
+	}
+}
+
+void platform_link_send_app_status(const struct cluster_app_status *st)
+{
+	ARG_UNUSED(st);
+}
+
+void platform_link_send_frame(const struct cluster_frame *f)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+
+	if (mapped) {
+		(void)link_ring_core_send_frame(&L, f);
+	} else {
+		unmapped_drops++;
+	}
+	k_spin_unlock(&lock, key);
+}
+
+uint32_t platform_link_frames_dropped(void)
+{
+	return L.stats.dropped + unmapped_drops;
+}
+
+uint32_t platform_link_ring_seq_shown(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+	const uint32_t shown = mapped ? link_ring_core_seq_shown(&L) : UINT32_MAX;
+
+	k_spin_unlock(&lock, key);
+	return shown;
+}
+
+int platform_link_frame_buffers(uint32_t width, uint32_t height, uint64_t *pa, unsigned int max)
+{
+	const int n = link_ring_core_buffers(width, height, pa, max);
+
+	return n < 0 ? -EINVAL : n;
+}
+
+void platform_link_get_snapshot(struct cluster_snapshot *out)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+
+	if (mapped) {
+		link_ring_core_snapshot(&L, out);
+	} else {
+		memset(out, 0, sizeof(*out));
+	}
+	k_spin_unlock(&lock, key);
+}
+
+int platform_link_ecg_read(uint32_t *cursor, struct cluster_ecg_block *out)
+{
+	ARG_UNUSED(cursor);
+	ARG_UNUSED(out);
+	return 0;
+}
+
+void platform_link_ring_describe(char *buf, size_t len)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+	const struct link_ring_stats s = L.stats;
+	const enum link_ring_state state = L.state;
+	const uint32_t shown = mapped ? link_ring_core_seq_shown(&L) : UINT32_MAX;
+	const uint32_t verdict = mapped ? link_ring_core_m7_verdict(&L) : 0u;
+
+	k_spin_unlock(&lock, key);
+	if (!mapped) {
+		snprintf(buf, len, "link: frame ring NOT MAPPED, frames dropped=%u", unmapped_drops);
+		return;
+	}
+	snprintf(buf, len,
+		 "link: frame ring, %s: published=%u (hide=%u) dropped=%u (refused=%u ring-not-ours=%u) "
+		 "shown=%u vsyncs=%u unknown-shown=%u m7-lost=%u beats=%u m7-verdict=%u",
+		 link_ring_state_str(state), s.published, s.hidden, s.dropped, s.refused, s.foreign,
+		 shown, s.vsyncs, s.shown_unknown, s.m7_lost, s.beats, verdict);
+}
+
+int platform_link_init(void)
+{
+	void *window = map_window();
+	const uint64_t cycles = k_cycle_get_64();
+
+	if (window == NULL) {
+		LOG_ERR("frame ring: the M7's window 0x%x+0x%x did not map (KERNEL_VM_SIZE?); "
+			"every frame is dropped",
+			M7_UNCACHED_BASE, M7_UNCACHED_SIZE);
+		return -ENOMEM;
+	}
+	link_ring_core_init(&L, window, (uint32_t)cycles ^ (uint32_t)(cycles >> 32));
+	mapped = true;
+	k_thread_create(&poll_thread, poll_stack, K_THREAD_STACK_SIZEOF(poll_stack), poll_thread_fn,
+			NULL, NULL, NULL, CONFIG_MCUI_LINK_RING_PRIORITY, 0, K_NO_WAIT);
+	k_thread_name_set(&poll_thread, "link_ring");
+	LOG_INF("platform link: frame ring at 0x%x, session 0x%08x, %u buffers from 0x%x; "
+		"waiting for an M7 (this image starts none)",
+		M7_RING_ADDR, L.session, (unsigned int)LINK_RING_BUFS, M7_FB_A53_ADDR);
+	return 0;
+}
