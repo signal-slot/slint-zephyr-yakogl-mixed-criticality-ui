@@ -171,6 +171,19 @@ void platform_link_send_app_status(const struct cluster_app_status *st);
 /* Hand a finished frame to the platform side (no-op in the simulation; dropped
  * and counted by the stub, link_none.c). */
 void platform_link_send_frame(const struct cluster_frame *f);
+/* The scan-out buffers the rich UI renders into: the link provides them,
+ * because the link knows where the other side can scan a frame from. On the
+ * AM62P the R5F points its DSS plane at any DDR address, so the buffers are
+ * this image's own memory (link_ipm.c; the same for the stub, link_none.c).
+ * Writes up to `max` physical addresses of buffers of width x height
+ * XRGB8888 pixels, rows tightly packed (stride width * 4), into pa[] and
+ * returns how many, or a negative errno when the link has none of that
+ * geometry. An address is what EGL imports as a render target and what
+ * cluster_frame.pa names at the hand-over; the reuse rule is
+ * display_hw_seq_shown()'s. Only a link the rich UI can be built with
+ * implements it (MCUI_RICH_UI_SLINT). */
+#define PLATFORM_LINK_FRAME_BUFS 4
+int platform_link_frame_buffers(uint32_t width, uint32_t height, uint64_t *pa, unsigned int max);
 /* A frame with a seq below this one is off the screen and its buffer may be
  * drawn into again: the seq the R5F last reported on screen (link_ipm.c), or
  * UINT32_MAX where nothing takes the frames (link_none.c). display.c. */

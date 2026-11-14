@@ -203,6 +203,31 @@ int platform_link_init(void)
 	return 0;
 }
 
+#if defined(CONFIG_MCUI_RICH_UI_SLINT)
+/* The rich UI's scan-out buffers (platform_link_frame_buffers()): the R5F
+ * points its DSS application plane at whatever DDR address a frame names,
+ * so they are this image's own memory.
+ * Identity-mapped kernel memory, so a buffer's address is its physical
+ * address; written by the GPU only. */
+static uint8_t s_fb[PLATFORM_LINK_FRAME_BUFS][PLAT_DISPLAY_W * PLAT_DISPLAY_H * 4] __noinit
+	__aligned(4096);
+BUILD_ASSERT(CONFIG_KERNEL_VM_BASE == CONFIG_SRAM_BASE_ADDRESS,
+	     "frame hand-over assumes an identity-mapped kernel");
+
+int platform_link_frame_buffers(uint32_t width, uint32_t height, uint64_t *pa, unsigned int max)
+{
+	unsigned int n = MIN(max, (unsigned int)PLATFORM_LINK_FRAME_BUFS);
+
+	if (width != PLAT_DISPLAY_W || height != PLAT_DISPLAY_H) {
+		return -EINVAL;
+	}
+	for (unsigned int i = 0; i < n; i++) {
+		pa[i] = (uintptr_t)s_fb[i];
+	}
+	return (int)n;
+}
+#endif
+
 void platform_link_get_tx_stats(uint32_t *pushes_failed, uint32_t *kicks_failed)
 {
 	*pushes_failed = push_failures;

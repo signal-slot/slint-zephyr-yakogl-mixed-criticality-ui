@@ -30,9 +30,11 @@
  * the R5F publishes in its snapshot; so the two layers always show one
  * design.
  *
- * Buffers: three XRGB8888 scan-out buffers with the same ownership rule as
- * the compositor's (display.c): a buffer is drawn into only when the R5F has
- * reported a newer frame on screen. The CPU records frame N+1 while the GPU
+ * Buffers: XRGB8888 scan-out buffers the platform link provides
+ * (platform_link_frame_buffers(): the link knows where the other side can
+ * scan a frame from), with the same ownership rule as the compositor's
+ * (display.c): a buffer is drawn into only when the R5F has reported a newer
+ * frame on screen. The CPU records frame N+1 while the GPU
  * renders frame N (eglSwapBuffers returns once the previous kick completed),
  * so the buffer handed over each vsync is the one that finished, not the one
  * just submitted.
@@ -65,15 +67,13 @@ LOG_MODULE_REGISTER(rich_ui, CONFIG_MCUI_LOG_LEVEL);
 /* Four: one on the panel, one handed to the R5F and not yet latched, one
  * whose GPU work completes during the next vsync, and the one being drawn.
  * With three, every other vsync found none free and was skipped (AM62P,
- * 2026-11-07: 120 frames in 3.1 s, 63 skipped, with 14 ms of work a frame). */
-#define UI_BUFS 4
+ * 2026-11-07: 120 frames in 3.1 s, 63 skipped, with 14 ms of work a frame).
+ * The buffers themselves are the platform link's: their physical addresses
+ * are given to EGL, which maps them for the GPU, and handed back over the
+ * link frame by frame. This file never touches a pixel of them. */
+#define UI_BUFS PLATFORM_LINK_FRAME_BUFS
+#define UI_BUFS_MIN 2   /* one handed over, one being drawn */
 #define UI_STRIDE (UI_W * 4)
-
-/* Scan-out buffers: identity-mapped kernel memory (the address given to EGL
- * and handed over the link is physical), written by the GPU only. */
-static uint8_t s_fb[UI_BUFS][UI_W * UI_H * 4] __noinit __aligned(4096);
-BUILD_ASSERT(CONFIG_KERNEL_VM_BASE == CONFIG_SRAM_BASE_ADDRESS,
-	     "frame hand-over assumes an identity-mapped kernel");
 
 /* The UI heap (Slint, femtovg, glyph textures): a sys_heap over a static
  * arena, handed to the Rust global allocator through slint_heap_alloc/free. */
@@ -323,6 +323,8 @@ static struct {
 	bool active;            /* renderer up: frames come from here, not the compositor */
 	EGLDisplay dpy;
 	EGLContext ctx;
+	int nbufs;                  /* scan-out buffers the link gave, UI_BUFS_MIN..UI_BUFS */
+	uint64_t fb_pa[UI_BUFS];    /* their physical addresses */
 	EGLSurface surf[UI_BUFS];
 	struct gles_native_window win[UI_BUFS];
 	uint32_t seq_of[UI_BUFS];   /* hand-over seq of each buffer's last frame, 0 = never */
@@ -355,6 +357,12 @@ static int egl_setup(void)
 	EGLConfig cfg;
 	EGLint n = 0;
 
+	R.nbufs = platform_link_frame_buffers(UI_W, UI_H, R.fb_pa, UI_BUFS);
+	if (R.nbufs < UI_BUFS_MIN) {
+		LOG_ERR("the platform link has no scan-out buffers for %ux%u (%d)", UI_W, UI_H,
+			R.nbufs);
+		return -ENOMEM;
+	}
 	R.dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
 	if (!eglInitialize(R.dpy, NULL, NULL) || !eglChooseConfig(R.dpy, cfg_attribs, &cfg, 1, &n) ||
 	    n != 1) {
@@ -362,13 +370,13 @@ static int egl_setup(void)
 		return -ENODEV;
 	}
 	R.ctx = eglCreateContext(R.dpy, cfg, EGL_NO_CONTEXT, ctx_attribs);
-	for (int i = 0; i < UI_BUFS; i++) {
-		R.win[i].phys = (uintptr_t)s_fb[i];
+	for (int i = 0; i < R.nbufs; i++) {
+		R.win[i].phys = R.fb_pa[i];
 		R.win[i].width = UI_W;
 		R.win[i].height = UI_H;
 		R.win[i].stride_bytes = UI_STRIDE;
 		R.win[i].format = GLES_NATIVE_FORMAT_XRGB8888;
-		/* EGL_SINGLE_BUFFER: rendered in place into s_fb[i], which
+		/* EGL_SINGLE_BUFFER: rendered in place into the buffer, which
 		 * is what the display scans out. The default, EGL_BACK_BUFFER,
 		 * gives each window back buffers of EGL's own in the GPU pool
 		 * (2026-11-07, AM62P: 14.4 MiB no GL object owned, with the
@@ -467,7 +475,7 @@ static void patient_from_snapshot(const struct cluster_snapshot *snap, struct ri
 static void send_frame(int buf, bool alive)
 {
 	struct cluster_frame f = {
-		.pa = buf >= 0 ? (uintptr_t)s_fb[buf] : 0,
+		.pa = buf >= 0 ? R.fb_pa[buf] : 0,
 		.width = UI_W, .height = UI_H, .stride_bytes = UI_STRIDE,
 		.format = CLUSTER_FRAME_FMT_XRGB8888, .seq = ++R.seq, .app_alive = alive,
 	};
@@ -487,7 +495,7 @@ static int pick_buffer(void)
 {
 	uint32_t shown = display_hw_seq_shown();
 
-	for (int i = 0; i < UI_BUFS; i++) {
+	for (int i = 0; i < R.nbufs; i++) {
 		if (i == R.rendering) {
 			continue;
 		}
