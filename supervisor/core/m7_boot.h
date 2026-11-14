@@ -1,0 +1,49 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Starting the M7 platform firmware from the Supervisor on the Verdin iMX8M
+ * Plus (CONFIG_MCUI_M7_BOOT): the Zephyr half, m7_boot.c, as the frame-ring
+ * link calls it. The decisions are m7_boot_core.c.
+ */
+#ifndef MCUI_M7_BOOT_H_
+#define MCUI_M7_BOOT_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "link_ring_core.h"
+
+/*
+ * Load the M7 from the image the loader staged and release it. Once, from
+ * platform_link_init(): the ring is set up (it has this boot's session) and
+ * the link's thread does not run yet. Whatever happens, the Supervisor goes
+ * on; a failure is logged here, once.
+ */
+void m7_boot_start(struct link_ring *lr);
+
+/*
+ * The link's thread, every pass, right after link_ring_core_poll() and under
+ * the link's lock: returns m7_boot_core_poll()'s events. Then, with the lock
+ * released, what those events ask for that may take time (the backlight).
+ */
+uint32_t m7_boot_poll_locked(uint32_t now_ms);
+void m7_boot_poll_unlocked(uint32_t ev);
+
+/* A frame from the rich UI, under the link's lock: held back until the panel
+ * runs, otherwise handed to the ring. */
+bool m7_boot_send_frame_locked(const struct cluster_frame *f);
+
+/* Frames held back because the panel was not running yet. */
+uint32_t m7_boot_panel_drops(void);
+
+/* What happened, printed once from the Supervisor's main loop when the first
+ * frame is on the panel or the start has failed (never from the link's
+ * thread, which reports the vsyncs, or on the way to the first frame: a line
+ * is 7 ms on the console). */
+void m7_boot_report(void);
+
+/* One line for `mcui stats`. */
+void m7_boot_describe(char *buf, size_t len);
+
+#endif /* MCUI_M7_BOOT_H_ */

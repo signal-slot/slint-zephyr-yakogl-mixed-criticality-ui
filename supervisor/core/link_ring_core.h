@@ -34,8 +34,8 @@
 #define LINK_RING_BUFS 4u
 
 /*
- * What this side believes of the M7. Frames are published while it is UP or
- * LOST and dropped (and counted) otherwise.
+ * What this side believes of the M7. Frames are published while it is UP,
+ * LOST or STARTING and dropped (and counted) otherwise.
  */
 enum link_ring_state {
 	/*
@@ -65,6 +65,18 @@ enum link_ring_state {
 	 * by showing it. The snapshot is invalid.
 	 */
 	LINK_RING_LOST,
+	/*
+	 * This image has just released an M7 itself, with this ring's session
+	 * in its control block (m7_boot_core.c), and it has not been seen
+	 * beating yet. The one case where a frame is published to an M7 that
+	 * has not shown it is alive: the M7 composites the newest frame it
+	 * finds at its first look, so a frame that is finished before the M7
+	 * is must be in the ring by then, not dropped. As in LOST, the sender
+	 * gets no buffer back until the M7 shows a frame (at most four are
+	 * handed over). Left for UP or MISMATCH when the M7 beats, or for
+	 * NO_M7 when the start gives up on it (every buffer is free again).
+	 */
+	LINK_RING_STARTING,
 };
 
 /* link_ring_core_poll() reports what changed since the last call. */
@@ -142,6 +154,15 @@ struct link_ring {
 void link_ring_core_init(struct link_ring *lr, void *window, uint32_t seed);
 
 /*
+ * This image released an M7 that was in reset, after link_ring_core_init()
+ * and after giving it this ring's session: NO_M7 becomes STARTING. And the
+ * way back when that M7 was stopped again or never came: STARTING becomes
+ * NO_M7. Neither does anything in another state.
+ */
+void link_ring_core_m7_released(struct link_ring *lr);
+void link_ring_core_m7_absent(struct link_ring *lr);
+
+/*
  * The heartbeat: this core is alive. Call at least ten times per
  * CLUSTER_FRAME_RING_TIMEOUT_MS, whatever the M7 does: an M7 that starts
  * later must find a ring that beats.
@@ -157,7 +178,7 @@ void link_ring_core_heartbeat(struct link_ring *lr);
 uint32_t link_ring_core_poll(struct link_ring *lr, uint32_t now_ms);
 
 /*
- * Hand a frame over. Published when the M7 is UP (or LOST) and the frame is
+ * Hand a frame over. Published when the M7 is UP (or LOST, or STARTING) and the frame is
  * one it can take, or the sender's "hide" (true); dropped and counted
  * otherwise (false). `f->seq` is the
  * sender's number and is what link_ring_core_seq_shown() answers in; the

@@ -10,9 +10,9 @@
  * and the M7's geometry; the M7's status block is checked against this
  * side's map before anything is published to it; a buffer is reused only
  * once the M7's `shown` has moved past the frame it holds; the vehicle state
- * is read from the M7's page. What is not here: loading and releasing the
- * M7, the panel, the A53's restart, the boot timeline page. Those are the
- * next steps; link_ring.c names where they hook in.
+ * is read from the M7's page. Loading and releasing the M7 is
+ * m7_boot_core.c, which tells this file when it has (LINK_RING_STARTING).
+ * Not here: the A53's restart; link_ring.c names where it hooks in.
  */
 #include <string.h>
 
@@ -80,6 +80,20 @@ void link_ring_core_init(struct link_ring *lr, void *window, uint32_t seed)
 	lr->ring->session = session;
 	lr->session = session;
 	lr->state = LINK_RING_NO_M7;
+}
+
+void link_ring_core_m7_released(struct link_ring *lr)
+{
+	if (lr->state == LINK_RING_NO_M7) {
+		lr->state = LINK_RING_STARTING;
+	}
+}
+
+void link_ring_core_m7_absent(struct link_ring *lr)
+{
+	if (lr->state == LINK_RING_STARTING) {
+		lr->state = LINK_RING_NO_M7;
+	}
 }
 
 void link_ring_core_heartbeat(struct link_ring *lr)
@@ -175,8 +189,13 @@ uint32_t link_ring_core_poll(struct link_ring *lr, uint32_t now_ms)
 	 * (or a dead one's remains), not one that runs another map.
 	 */
 	if (!m7_is_beating(lr, now_ms)) {
-		lr->state = (old == LINK_RING_UP || old == LINK_RING_LOST) ? LINK_RING_LOST
-									 : LINK_RING_NO_M7;
+		if (old == LINK_RING_UP || old == LINK_RING_LOST) {
+			lr->state = LINK_RING_LOST;
+		} else if (old != LINK_RING_STARTING) {
+			/* STARTING is left only by a beat or by the start
+			 * giving up (link_ring_core_m7_absent()). */
+			lr->state = LINK_RING_NO_M7;
+		}
 	} else {
 		lr->state = m7_map_ok(lr) ? LINK_RING_UP : LINK_RING_MISMATCH;
 	}
@@ -264,8 +283,12 @@ bool link_ring_core_send_frame(struct link_ring *lr, const struct cluster_frame 
 	 * ring for the M7 to show in their place; after a hide, which leaves
 	 * the ring's newest frame without a buffer, the sender would have
 	 * none left to draw the frame that frees them.
+	 *
+	 * And while it is STARTING, released by this image a moment ago: its
+	 * first look at the ring finds the frame (link_ring_core.h).
 	 */
-	if (lr->state != LINK_RING_UP && lr->state != LINK_RING_LOST) {
+	if (lr->state != LINK_RING_UP && lr->state != LINK_RING_LOST &&
+	    lr->state != LINK_RING_STARTING) {
 		lr->stats.dropped++;
 		return false;
 	}
@@ -304,9 +327,12 @@ bool link_ring_core_send_frame(struct link_ring *lr, const struct cluster_frame 
 
 uint32_t link_ring_core_seq_shown(const struct link_ring *lr)
 {
-	/* Nothing published yet, or an M7 of another map showing its own
-	 * buffers: none of the sender's is on a panel. */
-	if (lr->stats.published == 0u || lr->state == LINK_RING_MISMATCH) {
+	/* Nothing published yet, an M7 of another map showing its own
+	 * buffers, or no M7 (one that was started and given up on had frames
+	 * published to it and showed none): none of the sender's is on a
+	 * panel. */
+	if (lr->stats.published == 0u || lr->state == LINK_RING_MISMATCH ||
+	    lr->state == LINK_RING_NO_M7) {
 		return UINT32_MAX;
 	}
 	return lr->shown;
@@ -419,6 +445,8 @@ const char *link_ring_state_str(enum link_ring_state s)
 		return "M7 up";
 	case LINK_RING_LOST:
 		return "M7 lost";
+	case LINK_RING_STARTING:
+		return "M7 starting";
 	default:
 		return "?";
 	}

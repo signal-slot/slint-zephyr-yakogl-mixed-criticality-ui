@@ -1,0 +1,422 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Start the Cortex-M7 platform firmware from the A53 Supervisor (Verdin
+ * iMX8M Plus, "route 3"; CONFIG_MCUI_M7_BOOT). The AM62P's counterpart is
+ * r5_boot.c.
+ *
+ * Nothing before this image starts the M7 on this route (no U-Boot proper,
+ * no Linux and its remoteproc). The second-stage loader has placed the M7's
+ * image in this image's RAM as one more segment of its payload
+ * (sdk/tools/m7split.py's blob at CONFIG_MCUI_M7_BLOB_ADDR); this file copies
+ * it to where the M7 runs it and releases the core:
+ *
+ *   the blob            mapped read-only, cacheable (the loader wrote it
+ *                       through its caches and flushed them before the jump),
+ *                       its header first, then all of it
+ *   the M7's DDR        0x8000_0000 up: each record through a window mapped
+ *                       Normal non-cacheable and unmapped again, so the M7
+ *                       reads what was written with no flush on either side
+ *   the M7's TCMs       through device mappings, in 32-bit stores, read back
+ *   the release         TF-A's SiP call 0xC2000005 (IMX_SIP_SRC, Linux's
+ *                       IMX_SIP_RPROC), function 0: it clears IOMUXC_GPR22's
+ *                       CM7_CPUWAIT. Read from the disassembly of the board's
+ *                       own BL31 (NXP lf-6.6.52-2.2.1) for yakogl's loader,
+ *                       which made the same call. TF-A touches no clock:
+ *                       Linux enables the M7's core clock root before its
+ *                       call, so this does too when it finds it off.
+ *
+ * What is checked, in which order and what each failure leaves behind is
+ * m7_boot_core.c, which runs on the host (tests/m7_boot). In every case the
+ * Supervisor goes on: without an M7 the link drops its frames and says
+ * "no M7".
+ *
+ * Not here: restarting the A53 under a running M7. An M7 found alive is left
+ * alone and nothing is loaded (M7_BOOT_FOREIGN); adopting its ring is the
+ * link's missing half (link_ring.c).
+ */
+#include <zephyr/kernel.h>
+#include <zephyr/kernel/mm.h>
+#include <zephyr/sys/device_mmio.h>
+#include <zephyr/sys/barrier.h>
+#include <zephyr/sys/printk.h>
+#include <zephyr/sys/sys_io.h>
+#include <zephyr/sys/util.h>
+#include <zephyr/logging/log.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <m7_mem.h>
+#include "m7_boot.h"
+#include "m7_boot_core.h"
+#if defined(CONFIG_MCUI_PANEL_COLD)
+#include "panel_imx8mp.h"
+#endif
+
+LOG_MODULE_REGISTER(m7_boot, CONFIG_MCUI_LOG_LEVEL);
+
+/* TF-A's SiP service for the M7 (the board's BL31, disassembled). */
+#define IMX_SIP_RPROC 0xC2000005u
+#define IMX_SIP_RPROC_START 0x0u   /* clears GPR22 CPUWAIT, returns 0 */
+#define IMX_SIP_RPROC_STARTED 0x1u /* returns !(GPR22 & 1) */
+#define IMX_SIP_RPROC_STOP 0x2u    /* sets CPUWAIT, resets the core through the SRC */
+#define IOMUXC_GPR_BASE 0x30340000u
+#define IOMUXC_GPR22 0x58u
+#define GPR22_CM7_CPUWAIT BIT(0)
+#define CCM_BASE 0x30380000u
+#define CCM_TARGET_ROOT_M7 0x8080u /* core slice 1: m7_core */
+#define CCM_TARGET_ROOT_EN BIT(28)
+
+BUILD_ASSERT((CONFIG_MCUI_M7_BLOB_ADDR & (CONFIG_MMU_PAGE_SIZE - 1)) == 0,
+	     "the M7 image is staged on a page boundary");
+BUILD_ASSERT(CONFIG_MCUI_M7_BLOB_ADDR >= CONFIG_SRAM_BASE_ADDRESS &&
+		     (uint64_t)CONFIG_MCUI_M7_BLOB_ADDR + CONFIG_MCUI_M7_BLOB_MAX <=
+			     (uint64_t)CONFIG_SRAM_BASE_ADDRESS + CONFIG_SRAM_SIZE * 1024ull,
+	     "the loader places segments only inside this image's RAM");
+/* The M7 puts its layer up without a frame after its own deadline
+ * (MCUI_M7_FIRST_FRAME_WAIT_MS, 2 s of its uptime) and reads the LCDIF to do
+ * it: by then a panel that is not running must have had the M7 stopped. */
+BUILD_ASSERT(CONFIG_MCUI_M7_PANEL_WAIT_MS <= 1500,
+	     "the M7 must be stopped before its own first-frame deadline");
+
+static struct m7_boot MB;
+static mm_reg_t itcm, dtcm;
+static uint32_t load_ms;      /* what the load and the release took */
+static uint32_t started_after; /* the SiP "started" query right after the release */
+static uint32_t release_rc;
+
+/* What the main loop still has to print (m7_boot_report()). */
+static atomic_t report_due;
+#define REPORT_FAILED BIT(0)
+#define REPORT_UP BIT(1)
+#define REPORT_SHOWN BIT(2)
+static bool backlight_settled;
+
+static uint64_t sip_rproc(uint64_t op)
+{
+	register uint64_t x0 __asm__("x0") = IMX_SIP_RPROC;
+	register uint64_t x1 __asm__("x1") = op;
+
+	__asm__ volatile("smc #0"
+			 : "+r"(x0), "+r"(x1)
+			 :
+			 : "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12",
+			   "x13", "x14", "x15", "x16", "x17", "memory");
+	return x0;
+}
+
+/*
+ * Does an M7 run now? TF-A's answer is one bit of a register (CPUWAIT
+ * clear), which says the core was released, not that anything lives on it.
+ * So a "started" is believed only with a status block whose heartbeat moves
+ * while this watches; a core that is released and silent is put back in
+ * reset and loaded like any other.
+ */
+static bool op_started(void *ctx)
+{
+	const volatile struct m7_status *st = (const volatile struct m7_status *)MB.lr->status;
+	uint32_t beat;
+
+	ARG_UNUSED(ctx);
+	if (sip_rproc(IMX_SIP_RPROC_STARTED) == 0u) {
+		return false;
+	}
+	beat = st->heartbeat;
+	k_msleep(50);
+	if (st->magic == M7_STATUS_MAGIC && st->heartbeat != beat) {
+		return true;
+	}
+	LOG_WRN("the M7 was out of reset and silent: reset, to be loaded");
+	(void)sip_rproc(IMX_SIP_RPROC_STOP);
+	return false;
+}
+
+static int op_ddr_load(void *ctx, uint32_t dest, const uint8_t *src, uint32_t filesz,
+		       uint32_t memsz)
+{
+	const uintptr_t base = ROUND_DOWN(dest, CONFIG_MMU_PAGE_SIZE);
+	const size_t len = ROUND_UP((size_t)dest + memsz, CONFIG_MMU_PAGE_SIZE) - base;
+	uint8_t *va = NULL;
+
+	ARG_UNUSED(ctx);
+	k_mem_map_phys_bare(&va, base, len, K_MEM_ARM_NORMAL_NC | K_MEM_PERM_RW);
+	if (va == NULL) {
+		return -ENOMEM;
+	}
+	memcpy(va + (dest - base), src, filesz);
+	memset(va + (dest - base) + filesz, 0, memsz - filesz);
+	barrier_dsync_fence_full();
+	k_mem_unmap_phys_bare(va, len);
+	return 0;
+}
+
+static mm_reg_t tcm_at(uint32_t m7_addr)
+{
+	if (m7_addr - M7_ITCM_BASE < M7_TCM_SIZE) {
+		return itcm != 0 ? itcm + (m7_addr - M7_ITCM_BASE) : 0;
+	}
+	return dtcm != 0 ? dtcm + (m7_addr - M7_DTCM_BASE) : 0;
+}
+
+static int op_tcm_write(void *ctx, uint32_t m7_addr, uint32_t word)
+{
+	const mm_reg_t at = tcm_at(m7_addr);
+
+	ARG_UNUSED(ctx);
+	if (at == 0) {
+		return -ENOMEM;
+	}
+	sys_write32(word, at);
+	return 0;
+}
+
+static int op_tcm_read(void *ctx, uint32_t m7_addr, uint32_t *word)
+{
+	const mm_reg_t at = tcm_at(m7_addr);
+
+	ARG_UNUSED(ctx);
+	if (at == 0) {
+		return -ENOMEM;
+	}
+	*word = sys_read32(at);
+	return 0;
+}
+
+static int op_release(void *ctx)
+{
+	mm_reg_t ccm = 0;
+
+	ARG_UNUSED(ctx);
+	/* Linux enables the m7_core clock before its SMC; TF-A does not touch
+	 * it. The M7's own SoC init moves it to SYS_PLL1 800 MHz. */
+	device_map(&ccm, CCM_BASE, 0x10000, K_MEM_CACHE_NONE);
+	if (ccm != 0) {
+		const uint32_t root = sys_read32(ccm + CCM_TARGET_ROOT_M7);
+
+		if ((root & CCM_TARGET_ROOT_EN) == 0u) {
+			sys_write32(root | CCM_TARGET_ROOT_EN, ccm + CCM_TARGET_ROOT_M7);
+			LOG_WRN("the M7 core clock root was off (0x%08x); enabled", root);
+		}
+	}
+	/* every image byte in DDR and the TCMs before the core runs */
+	barrier_dsync_fence_full();
+	release_rc = (uint32_t)sip_rproc(IMX_SIP_RPROC_START);
+	if (release_rc != 0u) {
+		/* What the call does, done by hand (Linux's "-mmio" start). */
+		mm_reg_t gpr = 0;
+
+		device_map(&gpr, IOMUXC_GPR_BASE, 0x1000, K_MEM_CACHE_NONE);
+		if (gpr == 0) {
+			return -EIO;
+		}
+		sys_write32(sys_read32(gpr + IOMUXC_GPR22) & ~GPR22_CM7_CPUWAIT, gpr + IOMUXC_GPR22);
+	}
+	started_after = (uint32_t)sip_rproc(IMX_SIP_RPROC_STARTED);
+	return started_after != 0u ? 0 : -EIO;
+}
+
+static void op_stop(void *ctx)
+{
+	ARG_UNUSED(ctx);
+	(void)sip_rproc(IMX_SIP_RPROC_STOP);
+}
+
+#if defined(CONFIG_MCUI_PANEL_COLD)
+static enum m7_boot_panel op_panel(void *ctx)
+{
+	ARG_UNUSED(ctx);
+	switch (sup_panel_state()) {
+	case SUP_PANEL_RUNNING:
+		return M7_BOOT_PANEL_RUNNING;
+	case SUP_PANEL_FAILED:
+		return M7_BOOT_PANEL_FAILED;
+	default:
+		return M7_BOOT_PANEL_PENDING;
+	}
+}
+#endif
+
+static const struct m7_boot_ops ops = {
+	.started = op_started,
+	.ddr_load = op_ddr_load,
+	.tcm_write = op_tcm_write,
+	.tcm_read = op_tcm_read,
+	.release = op_release,
+	.stop = op_stop,
+#if defined(CONFIG_MCUI_PANEL_COLD)
+	.panel = op_panel,
+#endif
+};
+
+static void log_failure(void)
+{
+	switch (MB.reason) {
+	case M7_BOOT_BAD_RECORD:
+	case M7_BOOT_DDR_FAILED:
+	case M7_BOOT_TCM_FAILED:
+		LOG_ERR("NO M7: %s: %s (record %u)", m7_boot_state_str(MB.state),
+			m7_boot_reason_str(MB.reason), MB.fail_at);
+		break;
+	case M7_BOOT_TCM_MISMATCH:
+		LOG_ERR("NO M7: %s: %s (M7 address 0x%08x: wrote 0x%08x, read 0x%08x)",
+			m7_boot_state_str(MB.state), m7_boot_reason_str(MB.reason), MB.fail_at,
+			MB.fail_want, MB.fail_got);
+		break;
+	case M7_BOOT_RELEASE_FAILED:
+		LOG_ERR("NO M7: %s: %s (SiP start returned 0x%x, started=%u)",
+			m7_boot_state_str(MB.state), m7_boot_reason_str(MB.reason), release_rc,
+			started_after);
+		break;
+	default:
+		LOG_ERR("NO M7: %s: %s (staging address 0x%x)", m7_boot_state_str(MB.state),
+			m7_boot_reason_str(MB.reason), CONFIG_MCUI_M7_BLOB_ADDR);
+		break;
+	}
+}
+
+void m7_boot_start(struct link_ring *lr)
+{
+	const int64_t t0 = k_uptime_get();
+	uint8_t *blob = NULL;
+	size_t mapped = 0;
+	uint32_t total = 0;
+
+	MB.lr = lr; /* op_started() reads the status block before the core has it */
+	MB.m7_wait_ms = CONFIG_MCUI_M7_WAIT_MS;
+	MB.panel_wait_ms = CONFIG_MCUI_M7_PANEL_WAIT_MS;
+	device_map(&itcm, M7_ITCM_A53, M7_TCM_SIZE, K_MEM_CACHE_NONE);
+	device_map(&dtcm, M7_DTCM_A53, M7_TCM_SIZE, K_MEM_CACHE_NONE);
+
+	/* The header's page says how much there is; then all of it. */
+	k_mem_map_phys_bare(&blob, CONFIG_MCUI_M7_BLOB_ADDR, CONFIG_MMU_PAGE_SIZE, K_MEM_CACHE_WB);
+	if (blob != NULL) {
+		const bool ok = m7_blob_header_check(blob, CONFIG_MMU_PAGE_SIZE, &total) == M7_BOOT_OK &&
+				total <= CONFIG_MCUI_M7_BLOB_MAX;
+
+		mapped = CONFIG_MMU_PAGE_SIZE;
+		if (ok && total > CONFIG_MMU_PAGE_SIZE) {
+			k_mem_unmap_phys_bare(blob, mapped);
+			blob = NULL;
+			mapped = ROUND_UP(total, CONFIG_MMU_PAGE_SIZE);
+			k_mem_map_phys_bare(&blob, CONFIG_MCUI_M7_BLOB_ADDR, mapped, K_MEM_CACHE_WB);
+		}
+	}
+	(void)m7_boot_core_start(&MB, lr, &ops, NULL, blob, blob != NULL ? mapped : 0,
+				 k_uptime_get_32());
+	if (blob != NULL) {
+		k_mem_unmap_phys_bare(blob, mapped);
+	}
+	load_ms = (uint32_t)(k_uptime_get() - t0);
+
+	if (MB.state == M7_BOOT_HELD) {
+		log_failure();
+	} else if (MB.state == M7_BOOT_FOREIGN) {
+		LOG_WRN("an M7 was running before this image: left alone, nothing loaded");
+	}
+}
+
+uint32_t m7_boot_poll_locked(uint32_t now_ms)
+{
+	if (MB.state == M7_BOOT_OFF) {
+		return 0u;
+	}
+	return m7_boot_core_poll(&MB, now_ms);
+}
+
+void m7_boot_poll_unlocked(uint32_t ev)
+{
+	if ((ev & M7_BOOT_EV_STATE) != 0u) {
+		atomic_or(&report_due, MB.state == M7_BOOT_UP ? REPORT_UP : REPORT_FAILED);
+	}
+	if ((ev & M7_BOOT_EV_FIRST_SHOWN) != 0u) {
+		atomic_or(&report_due, REPORT_SHOWN);
+	}
+#if defined(CONFIG_MCUI_PANEL_COLD)
+	/*
+	 * The backlight. With a frame of ours on the panel the M7 has lit it
+	 * (after that flip latched), and all that is left is the display
+	 * driver's timer, which would light the panel by itself five seconds
+	 * after the bring-up; cancelled, the A53 never touches PWM3 again.
+	 * Without an M7 that will ever light it (not started, or stopped
+	 * again because it did not come up) the panel is lit here, on the
+	 * black buffer the bring-up left the LCDIF on: lit and black says the
+	 * A53 runs and the M7 does not. Not when the panel itself failed
+	 * (nothing to light), and not under an M7 that runs another map or
+	 * ran before this image: the panel is that M7's.
+	 */
+	if (!backlight_settled && sup_panel_state() == SUP_PANEL_RUNNING &&
+	    (MB.first_shown || MB.state == M7_BOOT_HELD ||
+	     (MB.state == M7_BOOT_STOPPED && MB.reason == M7_BOOT_ABSENT))) {
+		backlight_settled = true;
+		sup_panel_backlight_settled();
+	}
+#endif
+}
+
+bool m7_boot_send_frame_locked(const struct cluster_frame *f)
+{
+	return m7_boot_core_send_frame(&MB, f);
+}
+
+uint32_t m7_boot_panel_drops(void)
+{
+	return MB.panel_drops;
+}
+
+void m7_boot_report(void)
+{
+	const uint32_t due = (uint32_t)atomic_clear(&report_due);
+	const volatile struct m7_status *st;
+
+	if (due == 0u || MB.lr == NULL) {
+		return;
+	}
+	st = (const volatile struct m7_status *)MB.lr->status;
+	if ((due & REPORT_FAILED) != 0u) {
+		if (MB.state == M7_BOOT_STOPPED) {
+			LOG_ERR("NO M7: %s: %s (%u ms after the release; status block %s, panel %s)",
+				m7_boot_state_str(MB.state), m7_boot_reason_str(MB.reason),
+				MB.reason == M7_BOOT_ABSENT ? MB.m7_wait_ms : MB.panel_wait_ms,
+				MB.status_seen ? "seen" : "never seen",
+				MB.panel_running ? "running" : "not running");
+		} else {
+			LOG_ERR("M7: %s; this image publishes nothing to it", m7_boot_state_str(MB.state));
+		}
+	}
+	if ((due & REPORT_UP) != 0u) {
+		printk("[YKM7] image %u bytes, %u records, build 0x%08x: loaded and released in %u ms "
+		       "(SiP rc %u, started %u)\n",
+		       MB.blob_bytes, MB.blob_records, MB.blob_build_id, load_ms, release_rc,
+		       started_after);
+		printk("[YKM7] status block +%u ms, up +%u ms after the release: build 0x%08x, "
+		       "status v%u, boot_mark 0x%x\n",
+		       MB.status_ms, MB.up_ms, st->build_id, st->version, st->boot_mark);
+		if (st->build_id != MB.blob_build_id && MB.blob_build_id != 0u) {
+			LOG_ERR("the M7 reports build 0x%08x, the image loaded is 0x%08x", st->build_id,
+				MB.blob_build_id);
+		}
+	}
+	if ((due & REPORT_SHOWN) != 0u) {
+#if defined(CONFIG_MCUI_PANEL_COLD)
+		uint32_t panel_ms = 0;
+		const int panel_rc = sup_panel_result(&panel_ms);
+
+		printk("[YKM7] panel: cold bring-up %d in %u ms; %u frames held back for it\n",
+		       panel_rc, panel_ms, MB.panel_drops);
+#endif
+		printk("[YKM7] first frame on the panel +%u ms after the release: lcdif_flags 0x%x, "
+		       "ring_verdict %u\n",
+		       MB.first_shown_ms, st->lcdif_flags, st->ring_verdict);
+	}
+}
+
+void m7_boot_describe(char *buf, size_t len)
+{
+	snprintf(buf, len,
+		 "m7 start: %s%s%s; image %u bytes build 0x%08x; status +%u ms, up +%u ms, first frame "
+		 "+%u ms; panel %s, frames held back for it=%u",
+		 m7_boot_state_str(MB.state), MB.reason != M7_BOOT_OK ? ": " : "",
+		 MB.reason != M7_BOOT_OK ? m7_boot_reason_str(MB.reason) : "", MB.blob_bytes,
+		 MB.blob_build_id, MB.status_ms, MB.up_ms, MB.first_shown_ms,
+		 MB.panel_running ? "running" : "not running", MB.panel_drops);
+}

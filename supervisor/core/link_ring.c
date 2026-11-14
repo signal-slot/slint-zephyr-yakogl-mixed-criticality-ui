@@ -60,21 +60,22 @@
  * Without an M7 (none started, a dead one's remains in DDR, or one that runs
  * another map) nothing hangs: frames are dropped and counted, the snapshot is
  * invalid, every buffer is free, the heartbeat goes on, and `mcui stats`
- * says which of these it is. Nothing here starts the M7.
+ * says which of these it is.
+ *
+ * Starting the M7 and the panel are not this file's. With CONFIG_MCUI_M7_BOOT
+ * (route3.conf) m7_boot.c is called from the three seams they have here:
+ *   platform_link_init()  after link_ring_core_init(), before the thread:
+ *                     the ring has this boot's session, which the M7's
+ *                     control block takes before the core is released. The
+ *                     link is then STARTING (link_ring_core.h): a frame
+ *                     finished before the M7 beats is published, not dropped.
+ *   the thread        after each look at the M7: has it come up, has the
+ *                     panel, has either taken too long (the M7 is stopped).
+ *   a frame           is held back until the panel runs: the M7 flips to
+ *                     the first frame it finds, and a flip reads the LCDIF.
+ * Without the option nothing here starts an M7 or looks at a panel.
  *
  * Not here yet, and where each will hook in:
- *   starting the M7   in platform_link_init(), after link_ring_core_init():
- *                     the ring is set up and has this boot's session
- *                     (L.session) by then, which is what the M7's control
- *                     block takes as `a53_session` before it is released.
- *                     Frames are published only once the M7's heartbeat
- *                     moves; publishing frame 1 before the release, as
- *                     yakogl's producer does, needs one more state in
- *                     link_ring_core.c that publishes like LINK_RING_LOST.
- *   the panel         before the M7 is released, or at the latest before the
- *                     first frame is published (link_ring_core_send_frame()
- *                     returning true for the first time): the M7 touches the
- *                     LCDIF only to flip, and flips once it has a frame.
  *   an A53 restart    platform_link_init() always sets the ring up anew. A
  *                     restart under a running M7 has to adopt the ring it
  *                     finds (its counters and session), beat only after its
@@ -90,6 +91,9 @@
  */
 #include "supervisor.h"
 #include "link_ring_core.h"
+#if defined(CONFIG_MCUI_M7_BOOT)
+#include "m7_boot.h"
+#endif
 #include <m7_mem.h>
 #include <zephyr/kernel/mm.h>
 #include <zephyr/logging/log.h>
@@ -133,11 +137,18 @@ static void poll_thread_fn(void *a, void *b, void *c)
 	ARG_UNUSED(c);
 	for (;;) {
 		k_spinlock_key_t key = k_spin_lock(&lock);
-		const uint32_t ev = link_ring_core_poll(&L, k_uptime_get_32());
+		const uint32_t now = k_uptime_get_32();
+		const uint32_t ev = link_ring_core_poll(&L, now);
+#if defined(CONFIG_MCUI_M7_BOOT)
+		const uint32_t boot_ev = m7_boot_poll_locked(now);
+#endif
 		const enum link_ring_state state = L.state;
 		const uint32_t shown = L.shown;
 
 		k_spin_unlock(&lock, key);
+#if defined(CONFIG_MCUI_M7_BOOT)
+		m7_boot_poll_unlocked(boot_ev);
+#endif
 		if ((ev & LINK_RING_EV_STATE) != 0u) {
 			if (state == LINK_RING_UP) {
 				LOG_INF("frame ring: %s", link_ring_state_str(state));
@@ -177,7 +188,11 @@ void platform_link_send_frame(const struct cluster_frame *f)
 	k_spinlock_key_t key = k_spin_lock(&lock);
 
 	if (mapped) {
+#if defined(CONFIG_MCUI_M7_BOOT)
+		(void)m7_boot_send_frame_locked(f);
+#else
 		(void)link_ring_core_send_frame(&L, f);
+#endif
 	} else {
 		unmapped_drops++;
 	}
@@ -186,7 +201,11 @@ void platform_link_send_frame(const struct cluster_frame *f)
 
 uint32_t platform_link_frames_dropped(void)
 {
+#if defined(CONFIG_MCUI_M7_BOOT)
+	return L.stats.dropped + unmapped_drops + m7_boot_panel_drops();
+#else
 	return L.stats.dropped + unmapped_drops;
+#endif
 }
 
 uint32_t platform_link_ring_seq_shown(void)
@@ -256,12 +275,17 @@ int platform_link_init(void)
 		return -ENOMEM;
 	}
 	link_ring_core_init(&L, window, (uint32_t)cycles ^ (uint32_t)(cycles >> 32));
+#if defined(CONFIG_MCUI_M7_BOOT)
+	/* Before the thread exists: nothing else looks at L or at the window. */
+	m7_boot_start(&L);
+#endif
 	mapped = true;
 	k_thread_create(&poll_thread, poll_stack, K_THREAD_STACK_SIZEOF(poll_stack), poll_thread_fn,
 			NULL, NULL, NULL, CONFIG_MCUI_LINK_RING_PRIORITY, 0, K_NO_WAIT);
 	k_thread_name_set(&poll_thread, "link_ring");
-	LOG_INF("platform link: frame ring at 0x%x, session 0x%08x, %u buffers from 0x%x; "
-		"waiting for an M7 (this image starts none)",
-		M7_RING_ADDR, L.session, (unsigned int)LINK_RING_BUFS, M7_FB_A53_ADDR);
+	LOG_INF("platform link: frame ring at 0x%x, session 0x%08x, %u buffers from 0x%x; %s",
+		M7_RING_ADDR, L.session, (unsigned int)LINK_RING_BUFS, M7_FB_A53_ADDR,
+		IS_ENABLED(CONFIG_MCUI_M7_BOOT) ? link_ring_state_str(L.state)
+						: "waiting for an M7 (this image starts none)");
 	return 0;
 }

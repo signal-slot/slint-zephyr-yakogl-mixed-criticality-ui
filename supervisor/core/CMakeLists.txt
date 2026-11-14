@@ -55,6 +55,18 @@ if(CONFIG_MCUI_PANEL_COLD)
   set_property(SOURCE ${CMAKE_CURRENT_LIST_DIR}/panel_imx8mp.c
     TARGET_DIRECTORY app APPEND PROPERTY INCLUDE_DIRECTORIES ${MCUI_ROOT}/platform/fw_imx8mp/src)
 endif()
+# Starting the i.MX8MP's M7 from the image the loader staged: the Zephyr half
+# and the deciding half (the latter also built on the host, tests/m7_boot)
+if(CONFIG_MCUI_M7_BOOT)
+  target_sources(app PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/m7_boot.c
+    ${CMAKE_CURRENT_LIST_DIR}/m7_boot_core.c
+  )
+  set_property(SOURCE
+    ${CMAKE_CURRENT_LIST_DIR}/m7_boot.c
+    ${CMAKE_CURRENT_LIST_DIR}/m7_boot_core.c
+    TARGET_DIRECTORY app APPEND PROPERTY INCLUDE_DIRECTORIES ${MCUI_ROOT}/platform/fw_imx8mp/src)
+endif()
 target_sources_ifdef(CONFIG_MCUI_R5_BOOT app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/r5_boot.c)
 target_sources_ifdef(CONFIG_MCUI_TEXT_GUARD app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/text_guard.c)
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_BINARY_DIR})

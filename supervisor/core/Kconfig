@@ -197,7 +197,7 @@ config MCUI_LINK_RING
 	  MCUI_LINK_RING_POLL_US. Without a running M7 of the same map the
 	  frames are dropped and counted and the snapshot is invalid
 	  (`mcui stats` says which). This link does not start the M7 and does
-	  not bring the panel up.
+	  not bring the panel up; MCUI_M7_BOOT and MCUI_PANEL_COLD do.
 
 config MCUI_LINK_NONE
 	bool "No platform firmware connected (stub: nothing sent, nothing received)"
@@ -234,6 +234,79 @@ config MCUI_LINK_RING_PRIORITY
 
 endif # MCUI_LINK_RING
 
+config MCUI_M7_BOOT
+	bool "Start the M7 platform firmware from the Supervisor (Verdin iMX8M Plus)"
+	depends on MCUI_LINK_RING
+	help
+	  For an image started at power-on with nothing before it that starts
+	  the M7 (route3.conf). The second-stage loader places the M7
+	  firmware's image (sdk/tools/m7split.py's m7_boot.img) in this
+	  image's RAM at MCUI_M7_BLOB_ADDR as one more segment of its payload;
+	  core/m7_boot.c checks it, copies it into the M7's TCM and its
+	  carve-out in DDR, reads the TCM back, hands the M7 the frame ring's
+	  session and releases the core through TF-A. core/m7_boot_core.c has
+	  the order and the rules, and tests/m7_boot runs them on the host.
+
+	  A blob that is absent or damaged, a TCM that reads back wrong, an M7
+	  that does not come up within MCUI_M7_WAIT_MS or a panel that does not
+	  come up: the Supervisor goes on, says so once, the M7 is (or stays)
+	  in reset, and the link reports "no M7". An M7 that already runs is
+	  left alone.
+
+	  The M7 firmware has to be built to drive the panel from its start
+	  (its CONFIG_MCUI_M7_TAKEOVER_AT_BOOT): nothing else tells it to.
+
+if MCUI_M7_BOOT
+
+config MCUI_M7_BLOB_ADDR
+	hex "Physical address where the loader placed the M7 image (m7_boot.img)"
+	default 0x57000000
+	help
+	  A segment of the loader's payload, so inside the loader's region,
+	  which on this board is this image's RAM (0x4800_0000 + 256 MiB), and
+	  clear of this image's footprint (about 150 MiB from 0x4800_0000 with
+	  richui.conf; the loader refuses an overlap). The default is the
+	  last 16 MiB below the GPU carve-out at 0x5800_0000: the kernel hands
+	  out free RAM pages from the lowest address up, so the top of the
+	  region is the last it would reach, and the blob is read once, in
+	  main(), before any application runs. The payload script
+	  (platform/fw_imx8mp/scripts/route3-payload.sh) reads this value from
+	  the build's .config.
+
+config MCUI_M7_BLOB_MAX
+	hex "Most bytes of M7 image this image maps"
+	default 0x1000000
+	help
+	  A header that claims more is refused. The default is the room from
+	  the default address to the GPU carve-out, and all the M7's code and
+	  data region in DDR could hold.
+
+config MCUI_M7_WAIT_MS
+	int "How long a released M7 may take to be seen alive (ms)"
+	default 3000
+	range 200 60000
+	help
+	  From the release to the frame-ring link seeing the M7's heartbeat
+	  move with this build's map. Past it the M7 is put back in reset and
+	  the Supervisor runs without it. yakogl's loader waited as long for
+	  the status block alone; the M7 was up 0.1 to 0.3 s after its release
+	  on its board runs.
+
+config MCUI_M7_PANEL_WAIT_MS
+	int "How long after the M7's release the panel may still be coming up (ms)"
+	default 1000
+	range 100 1500
+	help
+	  The M7 reads the LCDIF when it flips, and it flips at its first
+	  frame or, without one, after its own deadline (its
+	  MCUI_M7_FIRST_FRAME_WAIT_MS, 2 s of its uptime). A read of the LCDIF
+	  with the display's power domain off is a bus fault on the M7. So a
+	  panel that is not running this long after the release is taken as
+	  failed, and the M7 is stopped before it gets that far. The panel's
+	  bring-up takes about 0.1 s and begins before the M7's.
+
+endif # MCUI_M7_BOOT
+
 config MCUI_PANEL_COLD
 	bool "Bring the panel up from cold and leave it dark for the M7 (Verdin iMX8M Plus)"
 	depends on BOARD_VERDIN_IMX8MP && YAKOGL_DRV_DISPLAY_IMX8MP
@@ -247,8 +320,8 @@ config MCUI_PANEL_COLD
 	  buffer of this image until the M7 flips to the first frame it has
 	  blended its safety layer into and lights the panel itself. The A53
 	  writes no display register after the bring-up. Without an M7 to
-	  light it, the display driver's own timer lights the panel, black,
-	  five seconds after the bring-up.
+	  light it, the panel is lit black (by the M7 start when it gives up,
+	  core/m7_boot.c, or by the display driver's own timer).
 
 	  The backlight has to stay off at the bring-up, which is the display
 	  driver's option YAKOGL_DRV_DISPLAY_IMX8MP_BACKLIGHT_ON_FIRST_SHOW

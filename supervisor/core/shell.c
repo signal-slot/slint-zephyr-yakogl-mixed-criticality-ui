@@ -2,6 +2,9 @@
 /* operator shell for the Supervisor */
 
 #include "supervisor.h"
+#if defined(CONFIG_MCUI_M7_BOOT)
+#include "m7_boot.h"
+#endif
 #include <zephyr/shell/shell.h>
 #include <zephyr/sys/sys_heap.h>
 #include <stdlib.h>
@@ -178,6 +181,12 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 
 	platform_link_ring_describe(ring_line, sizeof(ring_line));
 	shell_print(sh, "%s", ring_line);
+#endif
+#if defined(CONFIG_MCUI_M7_BOOT)
+	char m7_line[320];
+
+	m7_boot_describe(m7_line, sizeof(m7_line));
+	shell_print(sh, "%s", m7_line);
 #endif
 	return 0;
 }
