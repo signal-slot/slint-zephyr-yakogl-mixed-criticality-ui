@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Everything spl-imx8mp/fetch.sh downloads, pinned by commit or SHA-256.
+# Nothing listed here is in this repository: U-Boot (GPL-2.0+) and NXP's
+# TF-A (BSD-3-Clause) are fetched from their public repositories and patched
+# in the work directory; the LPDDR4 training firmware (NXP's EULA) is not
+# fetched at all: the composer takes it out of the boot image it is given.
+# Sourced by fetch.sh and build.sh (plain KEY=VALUE, no code).
+
+# --- U-Boot, as Toradex builds it for Torizon OS / BSP 7.7.0 ---------------------
+# The board's SPL says "U-Boot SPL 2024.07-7.7.0+git.3f772959501c". The recipe
+# is meta-toradex-bsp-common recipes-bsp/u-boot/u-boot-toradex_2024.07.bb:
+# SRCREV 3f772959501c (= upstream tag v2024.07) from Toradex's mirror, plus the
+# TDX_PATCHES the recipe lists (32 at the layer commit below), applied in the
+# recipe's order. The layer commit is the one toradex-manifest tag 7.7.0 pins
+# (bsp/pinned-tdx.xml; torizon/default.xml includes the same file).
+UBOOT_URL=https://git.toradex.com/u-boot-toradex.git
+UBOOT_COMMIT=3f772959501c99fbe5aa0b22a36efe3478d1ae1c
+UBOOT_DEFCONFIG=verdin-imx8mp_defconfig
+# .scmversion as classes/toradex-u-boot-localversion.bbclass writes it:
+# "-${TDX_VERSION}+git.<12 hex digits of HEAD>"
+UBOOT_SCMVERSION=-7.7.0+git.3f772959501c
+# The build date in the board's SPL is "Jan 01 1970 - 00:00:00 +0000".
+UBOOT_SOURCE_DATE_EPOCH=0
+TDX_MANIFEST_TAG=7.7.0
+TDX_BSP_COMMON_URL=https://git.toradex.com/meta-toradex-bsp-common.git
+TDX_BSP_COMMON_COMMIT=0fa5efea03f13fe36fdedab229ff6a176a4b971d
+TDX_BSP_COMMON_RECIPE=recipes-bsp/u-boot/u-boot-toradex_2024.07.bb
+TDX_BSP_COMMON_PATCH_COUNT=32
+# Torizon's layer adds two more patches and three configuration fragments to
+# the recipe (meta-toradex-torizon 6869626aa2e9, recipes-bsp/u-boot/
+# u-boot-fuse.inc and u-boot-rollback.inc: a HAB utilities module, compiled
+# only with CONFIG_IMX_HAB, and CONFIG_USE_BOOTCOMMAND, CONFIG_BOOTCOUNT_LIMIT,
+# CONFIG_BOOTCOUNT_ENV, CONFIG_BOOTCOUNT_BOOTLIMIT=3). Built with them the SPL
+# is byte for byte the SPL built without them (2026-11-15, both compilers
+# below), so they are not fetched.
+
+# --- NXP TF-A ---------------------------------------------------------------------
+# The board's BL31 says "v2.10.0 (release):lf-6.6.52-2.2.1". meta-freescale
+# (b699d026506a, the commit toradex-manifest 7.7.0 pins)
+# recipes-bsp/imx-atf/imx-atf_2.10.bb: SRCREV below, PLAT=imx8mp,
+# IMX_BOOT_UART_BASE from the machine (0x30880000, UART3), and Toradex's
+# bbappend adds SYS_PWR_FULL_CTRL=0.
+ATF_URL=https://github.com/nxp-imx/imx-atf.git
+ATF_TAG=lf-6.6.52-2.2.1
+ATF_COMMIT=7e374c5f57328949a2b141a567175b6a2939e964
+ATF_PLAT=imx8mp
+ATF_UART_BASE=0x30880000
+# SHA-256 of BL31 as the board's FIT holds it (43,624 bytes). The build of
+# the pinned source with the compiler below is this file, byte for byte
+# (build.sh checks it on every run).
+ATF_BL31_SHA256=22c3d2b0b56503fb283464016a37fd204eedf34015850b60b11549916579143a
+
+# --- compiler ----------------------------------------------------------------------
+# Arm GNU Toolchain 13.3.Rel1, aarch64-none-elf, from Arm's download site.
+# Toradex's build used OpenEmbedded's GCC 13.4.0 and binutils 2.42
+# (openembedded-core 737293bead3e, pinned by the same manifest), which has no
+# public binary. What the difference does to the SPL is in
+# docs/imx8mp-spl.md; BL31 comes out identical.
+TOOLCHAIN_URL=https://developer.arm.com/-/media/Files/downloads/gnu/13.3.rel1/binrel/arm-gnu-toolchain-13.3.rel1-x86_64-aarch64-none-elf.tar.xz
+TOOLCHAIN_SHA256=7fedf894040580b1db747d06ac5d4263c46e591ffe7695656d1da5accb00a159
+TOOLCHAIN_DIR=arm-gnu-toolchain-13.3.rel1-x86_64-aarch64-none-elf
+TOOLCHAIN_PREFIX=aarch64-none-elf-
