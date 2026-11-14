@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include <cluster/abi.h>
 #include <cluster/ipc.h>
+#include <cluster/ui_layout.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -127,12 +128,15 @@ bool plat_rich_ui_alive(const struct plat *p);
 void plat_on_a53_lost(struct plat *p);
 
 /*
- * Panel size of the shared design.  The safety layer itself is drawn from
+ * Panel size of the shared design: the layout's (<cluster/ui_layout.h>, UI_W x
+ * UI_H), so the build's one panel selection (CONFIG_CLUSTER_PANEL_1280X800 or
+ * CLUSTER_PANEL_1280X800, else 1024x600) is also the size of everything
+ * declared with these two.  The safety layer itself is drawn from
  * platform/fw/ui/safety.slint by Slint's software renderer on the R5F; the
  * hand-written C renderer that used to draw it was removed on 2026-09-21.
  */
-#define PLAT_DISPLAY_W 1024
-#define PLAT_DISPLAY_H 600
+#define PLAT_DISPLAY_W UI_W
+#define PLAT_DISPLAY_H UI_H
 
 /* Format a sensor value for display: "--" when invalid. */
 void plat_format_value(const struct cluster_sensor_value *v, int divisor, char *buf, size_t len);

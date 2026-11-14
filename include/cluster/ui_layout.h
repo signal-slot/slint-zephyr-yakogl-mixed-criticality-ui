@@ -24,8 +24,9 @@
  * glyphs are bitmaps pre-rendered at build time for the sizes named here, so
  * a size that is not on this list cannot be drawn sharply.
  *
- * Select the panel with CLUSTER_PANEL_1280X800 (or CONFIG_CLUSTER_PANEL_1280X800
- * from Kconfig); the default is the 1024x600 reference design.
+ * Select the panel with CLUSTER_PANEL_1280X800 (the M7 firmware's build) or
+ * CONFIG_CLUSTER_PANEL_1280X800 (the Supervisor's Kconfig choice MCUI_PANEL,
+ * supervisor/core/Kconfig); the default is the 1024x600 reference design.
  *
  * Angles: degrees, 0 at 12 o'clock, clockwise (see ui_draw.h).
  */

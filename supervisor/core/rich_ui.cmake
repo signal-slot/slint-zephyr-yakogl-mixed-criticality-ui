@@ -12,14 +12,14 @@
 #
 # The layout (cluster-layout.slint) is this repository's ui/<panel>, the
 # generated file the R5F's safety layer is built from too, and the colour
-# theme is the safety layer's (platform/fw/ui/theme.slint).
+# theme is the safety layer's (platform/fw/ui/theme.slint). <panel> is
+# CONFIG_MCUI_PANEL_NAME, the Kconfig choice MCUI_PANEL that also sizes the C
+# side (UI_W x UI_H), so the two cannot be built for different panels.
 #
 # Inputs, as CMake -D or environment variables:
 #   SLINT_NOSTD_DIR       the patched no_std Slint tree
 #   NOSTD_PATCH_DIR       the femtovg/ and glow/ forks
 #                         (default: SLINT_NOSTD_DIR/../../nostd)
-#   MCUI_RICH_UI_PANEL    ui/<panel> to lay out for (default 1024x600, the
-#                         AM62P's panel, PLAT_DISPLAY_W x PLAT_DISPLAY_H)
 #   RICH_UI_CARGO_LOCKED  ON (default): supervisor/rich_ui/Cargo.lock, --locked
 find_program(CARGO cargo REQUIRED)
 
@@ -40,10 +40,9 @@ if(NOT EXISTS "${NOSTD_PATCH_DIR}/femtovg/Cargo.toml" OR NOT EXISTS "${NOSTD_PAT
   message(FATAL_ERROR "rich UI: NOSTD_PATCH_DIR='${NOSTD_PATCH_DIR}' must hold the femtovg/ and glow/ forks")
 endif()
 
-set(MCUI_RICH_UI_PANEL "1024x600" CACHE STRING "ui/<panel> the rich UI is laid out for")
-set(rich_ui_layout_dir "${MCUI_ROOT}/ui/${MCUI_RICH_UI_PANEL}")
+set(rich_ui_layout_dir "${MCUI_ROOT}/ui/${CONFIG_MCUI_PANEL_NAME}")
 if(NOT EXISTS "${rich_ui_layout_dir}/cluster-layout.slint")
-  message(FATAL_ERROR "rich UI: no generated layout ui/${MCUI_RICH_UI_PANEL}/cluster-layout.slint")
+  message(FATAL_ERROR "rich UI: no generated layout ui/${CONFIG_MCUI_PANEL_NAME}/cluster-layout.slint")
 endif()
 
 set(CRATE_DIR "${MCUI_ROOT}/supervisor/rich_ui")

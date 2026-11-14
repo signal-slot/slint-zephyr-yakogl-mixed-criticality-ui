@@ -51,9 +51,9 @@
 LOG_MODULE_REGISTER(rich_ui, CONFIG_MCUI_LOG_LEVEL);
 
 /* UI_W and UI_H: the panel, from <cluster/ui_layout.h> (the layout both
- * layers are drawn to), which must be the platform's display */
-BUILD_ASSERT(UI_W == PLAT_DISPLAY_W && UI_H == PLAT_DISPLAY_H,
-	     "the layout's panel is not the display the platform drives");
+ * layers are drawn to), selected by Kconfig's MCUI_PANEL. PLAT_DISPLAY_W and
+ * PLAT_DISPLAY_H are the same two numbers, and the crate is built with the
+ * same panel's Slint layout (rich_ui.cmake, CONFIG_MCUI_PANEL_NAME). */
 /* Four: one on the panel, one handed to the R5F and not yet latched, one
  * whose GPU work completes during the next vsync, and the one being drawn.
  * With three, every other vsync found none free and was skipped (AM62P,

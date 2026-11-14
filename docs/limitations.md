@@ -16,7 +16,7 @@
 
 - アプリスロットは 2、アプリあたりスレッドは 4 まで（Kconfig）。将来目標の複数 GUI アプリの同時実行はスロット数の範囲で動くが、surface 管理と入力フォーカスは最小実装（`mcui app focus`）。
 - LLEXT は relocatable ELF を kernel heap（`CONFIG_LLEXT_HEAP_SIZE`）へコピーする。アプリ本体のサイズ上限はこの heap に依存する。
-- surface partition は 1024×600×2 byte を静的に確保する。解像度は `PLAT_DISPLAY_W/H` の定数。
+- surface partition はパネル 1 枚分の RGB565（1024×600×2 または 1280×800×2 byte、`CONFIG_MCUI_SURFACE_BYTES`）を静的に確保する。解像度は Supervisor の Kconfig の選択 `MCUI_PANEL` がビルド時に決め（AM62P と QEMU は 1024×600、`verdin_imx8mp` は 1280×800）、実行時には変えられない。`PLAT_DISPLAY_W/H` と `UI_W/H` はその選択から決まる。同梱アプリの `app.json` の `surface_bytes` は 1024×600 のままで、1280×800 のビルドではアプリの surface は上から 480 行になる。
 - AArch64 の kernel text は user mode から読める（Zephyr の MMU 設計）。
 - QEMU では合成をソフトウェアで行うため 10 fps に制限している。ramfb 出力時は ARGB8888 への変換も加わる。
 - SDK の Rust 連携は C shim 経由で、Zephyr の syscall ID をアプリ側で直接使わない設計にしている。

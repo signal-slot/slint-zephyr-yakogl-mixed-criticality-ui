@@ -259,7 +259,8 @@ crate はアプリ（`apps/`、署名されたパッケージとしてサンド�
   `app-draws-fuel`（既定 off）で描き分ける、医療モニターの窓の地は黒、`standalone` の医療モニターは
   安全レイヤのフレーム番号も描く、Slint ロゴは `supervisor/rich_ui/ui/assets/` に置く。
   色のテーマは安全レイヤの `platform/fw/ui/theme.slint`、レイアウトは `ui/<panel>/cluster-layout.slint`
-  （R5F と同じ生成ファイル、既定 `ui/1024x600`、`-DMCUI_RICH_UI_PANEL`）を include path で使う。
+  （R5F と同じ生成ファイル）を include path で使う。`<panel>` は Supervisor の Kconfig の選択 `MCUI_PANEL` が決める
+  `CONFIG_MCUI_PANEL_NAME` で、C 側の `UI_W`×`UI_H` と同じ選択から出る（以前の `-DMCUI_RICH_UI_PANEL` は無い）。
 - `src/lib.rs`: C から呼ぶ入口（`include/rich_ui_slint.h`: `rich_ui_slint_init`、`_set_scene`、
   `_set_vehicle`（`struct cluster_vehicle_state`）、`_set_patient`、`_set_wave`、`_render`）と、
   Slint/FemtoVG を呼び出し側の GL コンテキストで動かすプラットフォーム部分（アロケータ、printk、
