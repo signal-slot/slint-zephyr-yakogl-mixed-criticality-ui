@@ -1,0 +1,1070 @@
+diff --git a/arch/arm/mach-imx/imx8m/Makefile b/arch/arm/mach-imx/imx8m/Makefile
+index abd5ddc1..9d472470 100644
+--- a/arch/arm/mach-imx/imx8m/Makefile
++++ b/arch/arm/mach-imx/imx8m/Makefile
+@@ -4,6 +4,9 @@
+ 
+ obj-y += lowlevel_init.o
+ obj-y += clock_slice.o soc.o
++ifdef CONFIG_SPL_BUILD
++obj-$(CONFIG_SPL_YK_SUPPORT) += yk_spl.o
++endif
+ obj-$(CONFIG_ARMV8_PSCI) += psci.o
+ obj-$(CONFIG_IMX8MQ) += clock_imx8mq.o
+ obj-$(CONFIG_IMX8MM)$(CONFIG_IMX8MN)$(CONFIG_IMX8MP) += clock_imx8mm.o
+diff --git a/arch/arm/mach-imx/imx8m/lowlevel_init.S b/arch/arm/mach-imx/imx8m/lowlevel_init.S
+index dd263c40..a8f6545c 100644
+--- a/arch/arm/mach-imx/imx8m/lowlevel_init.S
++++ b/arch/arm/mach-imx/imx8m/lowlevel_init.S
+@@ -10,6 +10,14 @@
+ rom_pointer:
+ 	.space 256
+ 
++#if defined(CONFIG_SPL_BUILD) && defined(CONFIG_SPL_YK_STAMPS)
++/* CNTPCT_EL0 and CNTFRQ_EL0 as the Boot ROM left them (yk_spl.c) */
++.align 3
++.global yk_spl_entry
++yk_spl_entry:
++	.space 16
++#endif
++
+ /*
+  * Routine: save_boot_params (called after reset from start.S)
+  */
+@@ -36,6 +44,15 @@ save_boot_params:
+ 	mov	x30, sp
+ 	str	x30, [x0], #8
+ 
++#if defined(CONFIG_SPL_BUILD) && defined(CONFIG_SPL_YK_STAMPS)
++	/* x0 and x30 are free here: both were saved above */
++	adr	x0, yk_spl_entry
++	mrs	x30, cntpct_el0
++	str	x30, [x0]
++	mrs	x30, cntfrq_el0
++	str	x30, [x0, #8]
++#endif
++
+ 	/* Returns */
+ 	b	save_boot_params_ret
+ 
+diff --git a/arch/arm/mach-imx/imx8m/soc.c b/arch/arm/mach-imx/imx8m/soc.c
+index 3c759ecc..9fc4b914 100644
+--- a/arch/arm/mach-imx/imx8m/soc.c
++++ b/arch/arm/mach-imx/imx8m/soc.c
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include <common.h>
++#include <yk_spl.h>
+ #include <cpu_func.h>
+ #include <event.h>
+ #include <init.h>
+@@ -48,6 +49,8 @@ int timer_init(void)
+ 	struct sctr_regs *sctr = (struct sctr_regs *)SYSCNT_CTRL_BASE_ADDR;
+ 	unsigned long freq = readl(&sctr->cntfid0);
+ 
++	yk_spl_counter_probe();
++
+ 	/* Update with accurate clock frequency */
+ 	asm volatile("msr cntfrq_el0, %0" : : "r" (freq) : "memory");
+ 
+@@ -599,6 +602,7 @@ int arch_cpu_init(void)
+ 	 * ROM might disable clock for SCTR,
+ 	 * enable the clock before timer_init.
+ 	 */
++	yk_spl_ccgr_probe();
+ 	if (IS_ENABLED(CONFIG_SPL_BUILD))
+ 		clock_enable(CCGR_SCTR, 1);
+ 	/*
+diff --git a/arch/arm/mach-imx/imx8m/yk_spl.c b/arch/arm/mach-imx/imx8m/yk_spl.c
+new file mode 100644
+index 00000000..9b84818c
+--- /dev/null
++++ b/arch/arm/mach-imx/imx8m/yk_spl.c
+@@ -0,0 +1,159 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * The showcase's boot-time measurement in the Verdin iMX8M Plus SPL: the
++ * stamp table (SPL_YK_STAMPS) and the console ring (SPL_YK_QUIET). See
++ * include/yk_spl.h and common/spl/Kconfig.yk.
++ *
++ * Everything here is in .data, not .bss: board_init_f() runs before the
++ * .bss is cleared, and the SPL's .bss is 1 KiB at the top of the OCRAM.
++ */
++
++#include <common.h>
++#include <serial.h>
++#include <yk_spl.h>
++#include <asm/global_data.h>
++#include <asm/io.h>
++#include <asm/arch/clock.h>
++#include <asm/arch/imx-regs.h>
++#include <asm/mach-imx/syscounter.h>
++#include <linux/string.h>
++
++DECLARE_GLOBAL_DATA_PTR;
++
++#if IS_ENABLED(CONFIG_SPL_YK_STAMPS)
++
++/* lowlevel_init.S: CNTPCT_EL0 and CNTFRQ_EL0 at save_boot_params */
++extern u64 yk_spl_entry[2];
++
++static struct yk_spl_table yk_tab __section(".data") = {
++	.version = YK_SPL_STAMP_VERSION,
++	.slots = YK_SPL_STAMP_SLOTS,
++	.flags = (IS_ENABLED(CONFIG_SPL_YK_DIRECT_LOAD) ? YK_SPL_F_DIRECT_LOAD : 0) |
++		 (IS_ENABLED(CONFIG_SPL_YK_QUIET) ? YK_SPL_F_QUIET : 0) |
++		 (IS_ENABLED(CONFIG_SPL_YK_NO_CAAM) ? YK_SPL_F_NO_CAAM : 0) |
++		 (IS_ENABLED(CONFIG_SPL_YK_FIT_PAGE_SCAN) ? YK_SPL_F_FIT_PAGE_SCAN : 0) |
++		 (IS_ENABLED(CONFIG_SPL_YK_SINGLE_RANK_FIRST) ?
++		  YK_SPL_F_SINGLE_RANK_FIRST : 0),
++};
++
++static u32 yk_counter_probed __section(".data");
++
++static inline u64 yk_cntpct(void)
++{
++	u64 v;
++
++	asm volatile("isb; mrs %0, cntpct_el0" : "=r" (v));
++	return v;
++}
++
++void yk_spl_stamp(u32 id, u32 arg)
++{
++	const u64 t = yk_cntpct();
++	const u32 n = yk_tab.count++;
++
++	if (n < YK_SPL_STAMP_SLOTS) {
++		yk_tab.rec[n].id = id;
++		yk_tab.rec[n].arg = arg;
++		yk_tab.rec[n].t = t;
++	}
++}
++
++/*
++ * arch_cpu_init(), before it enables the counter's clock: the gate as the
++ * ROM left it. A CCM register, readable whatever the gates are. SYS_CTR
++ * itself is not read here: with its clock gated the read may not return.
++ */
++void yk_spl_ccgr_probe(void)
++{
++	struct ccm_reg *ccm = (struct ccm_reg *)CCM_BASE_ADDR;
++
++	yk_tab.ccgr_sctr = readl(&ccm->ccgr_array[CCGR_SCTR].ccgr);
++}
++
++/*
++ * The first timer_init(), before it writes CNTCR: the clock is on now
++ * (arch_cpu_init() enabled it), so the control register and the count the
++ * ROM left can be read.
++ */
++void yk_spl_counter_probe(void)
++{
++	struct sctr_regs *sctr = (struct sctr_regs *)SYSCNT_CTRL_BASE_ADDR;
++	u32 lo, hi;
++
++	if (yk_counter_probed)
++		return;
++	yk_counter_probed = 1;
++
++	yk_tab.entry_cntpct = yk_spl_entry[0];
++	yk_tab.cntfrq = (u32)yk_spl_entry[1];
++	yk_tab.cntcr = readl(&sctr->cntcr);
++	do {
++		hi = readl(&sctr->cntcv2);
++		lo = readl(&sctr->cntcv1);
++	} while (hi != readl(&sctr->cntcv2));
++	yk_tab.cntcv = ((u64)hi << 32) | lo;
++	yk_spl_stamp(YK_SPL_TIMER_INIT, yk_tab.cntcr);
++}
++
++void yk_spl_boot_info(u32 boot_dev, u32 boot_stage, u32 pagesize, u32 searched)
++{
++	yk_tab.boot_dev = boot_dev;
++	yk_tab.boot_stage = boot_stage;
++	yk_tab.pagesize = pagesize;
++	yk_tab.searched = searched;
++}
++
++/* Just before the jump: DDR is up, nothing after this writes the table. */
++void yk_spl_publish(void)
++{
++	struct yk_spl_table *dst = (struct yk_spl_table *)YK_SPL_STAMP_ADDR;
++
++	memcpy(dst, &yk_tab, sizeof(yk_tab));
++	dst->magic = YK_SPL_STAMP_MAGIC;
++}
++
++#endif /* SPL_YK_STAMPS */
++
++#if IS_ENABLED(CONFIG_SPL_YK_QUIET)
++
++#define YK_RING	1024U
++
++static char yk_ring[YK_RING] __section(".data");
++static u32 yk_ring_n __section(".data");	/* characters taken so far */
++static u32 yk_loud __section(".data");		/* set by the first flush */
++
++bool yk_spl_quiet_putc(const char c)
++{
++	if (yk_loud)
++		return false;
++	yk_ring[yk_ring_n++ % YK_RING] = c;
++	return true;
++}
++
++bool yk_spl_quiet_puts(const char *s)
++{
++	if (yk_loud)
++		return false;
++	while (*s)
++		yk_ring[yk_ring_n++ % YK_RING] = *s++;
++	return true;
++}
++
++/*
++ * Something failed: send what was held back, oldest first, and let
++ * everything after it through.
++ */
++void yk_spl_quiet_flush(void)
++{
++	u32 i = yk_ring_n > YK_RING ? yk_ring_n - YK_RING : 0;
++
++	if (yk_loud)
++		return;
++	yk_loud = 1;
++	if (!gd || !gd->have_console)
++		return;
++	for (; i < yk_ring_n; i++)
++		serial_putc(yk_ring[i % YK_RING]);
++}
++
++#endif /* SPL_YK_QUIET */
+diff --git a/arch/arm/mach-imx/spl_imx_romapi.c b/arch/arm/mach-imx/spl_imx_romapi.c
+index b9ff9bb8..53f161ec 100644
+--- a/arch/arm/mach-imx/spl_imx_romapi.c
++++ b/arch/arm/mach-imx/spl_imx_romapi.c
+@@ -4,10 +4,13 @@
+  */
+ 
+ #include <common.h>
++#include <hang.h>
++#include <yk_spl.h>
+ #include <errno.h>
+ #include <image.h>
+ #include <imx_container.h>
+ #include <log.h>
++#include <asm/cache.h>
+ #include <asm/global_data.h>
+ #include <linux/libfdt.h>
+ #include <spl.h>
+@@ -130,8 +133,152 @@ struct stream_state {
+ 	u8 *base;
+ 	u8 *end;
+ 	u32 pagesize;
++#if IS_ENABLED(CONFIG_SPL_YK_DIRECT_LOAD)
++	/* The FIT image to load directly (SPL_YK_DIRECT_LOAD); src NULL: none */
++	u8 *direct_src;		/* where its payload would lie in the stream buffer */
++	u32 direct_size;
++	ulong direct_load;
++	const u8 *direct_head;	/* "yk,head": the payload's first 16 bytes */
++	const u8 *direct_tail;	/* "yk,tail": its last 16 bytes */
++#endif
+ };
+ 
++#if IS_ENABLED(CONFIG_SPL_YK_DIRECT_LOAD)
++#define YK_MARK	16
++
++/*
++ * Find the FIT image that asks for a direct load: the one whose node has
++ * "yk,head" and "yk,tail", with external data at "data-position", a one-cell
++ * load address aligned as load_simple_fit() will align its destination, and
++ * no compression.
++ */
++static void yk_direct_setup(struct stream_state *ss, const void *fit)
++{
++	int images, node, len;
++
++	ss->direct_src = NULL;
++	images = fdt_path_offset(fit, "/images");
++	if (images < 0)
++		return;
++	fdt_for_each_subnode(node, fit, images) {
++		const fdt32_t *pos, *size, *load;
++		const u8 *head, *tail;
++		const char *comp;
++
++		head = fdt_getprop(fit, node, "yk,head", &len);
++		if (!head || len != YK_MARK)
++			continue;
++		tail = fdt_getprop(fit, node, "yk,tail", &len);
++		if (!tail || len != YK_MARK)
++			continue;
++		pos = fdt_getprop(fit, node, "data-position", &len);
++		if (!pos || len != sizeof(*pos))
++			continue;
++		size = fdt_getprop(fit, node, "data-size", &len);
++		if (!size || len != sizeof(*size))
++			continue;
++		load = fdt_getprop(fit, node, "load", &len);
++		if (!load || len != sizeof(*load))
++			continue;
++		comp = fdt_getprop(fit, node, "compression", &len);
++		if (comp && strcmp(comp, "none"))
++			continue;
++		if (fdt32_to_cpu(*load) & (ARCH_DMA_MINALIGN - 1))
++			continue;
++
++		ss->direct_src = ss->base + fdt32_to_cpu(*pos);
++		ss->direct_size = fdt32_to_cpu(*size);
++		ss->direct_load = fdt32_to_cpu(*load);
++		ss->direct_head = head;
++		ss->direct_tail = tail;
++		return;
++	}
++}
++
++/*
++ * Load the image yk_direct_setup() found without the copy: the ROM writes
++ * the stream where the image is to run.
++ *
++ * The stream cannot be read twice, so what decides between this and the
++ * copying path is decided before the payload is consumed: the stream up to
++ * the payload and the payload's first page go to the stream buffer as
++ * always; if that page starts with "yk,head", the page is copied and the
++ * rest is downloaded behind it at the load address. The ROM delivers whole
++ * pages, so up to a page less one byte of what follows the payload in the
++ * stream arrives behind it; that is copied to its place in the stream
++ * buffer, where the next image's read expects it.
++ *
++ * Return: 1 loaded, 0 not taken (the caller copies), -1 ROM failure
++ */
++static int yk_direct_read(struct stream_state *ss, u8 *src, ulong count,
++			  u8 *buf)
++{
++	const u32 pg = ss->pagesize;
++	u32 gap, rest, over;
++
++	if (!ss->direct_src || src != ss->direct_src ||
++	    count != ss->direct_size || (ulong)buf != ss->direct_load)
++		return 0;
++	ss->direct_src = NULL;		/* one image, one try */
++
++	if (src < ss->end || !pg || (src - ss->end) % pg || count <= 2 * pg ||
++	    /* the destination and the stream buffer must not meet */
++	    (buf < src + count + pg && buf + count + pg > ss->base)) {
++		yk_spl_stamp(YK_SPL_DIRECT, 3);
++		return 0;
++	}
++
++	gap = src - ss->end;
++	yk_spl_stamp(YK_SPL_ROM_DL_BEGIN, gap + pg);
++	if (rom_api_download_image(ss->end, 0, gap + pg) != ROM_API_OKAY) {
++		printf("Failure download %d\n", gap + pg);
++		return -1;
++	}
++	yk_spl_stamp(YK_SPL_ROM_DL_END, 0);
++	ss->end += gap + pg;
++
++	if (memcmp(src, ss->direct_head, YK_MARK)) {
++		/* Not the payload the FIT describes: load as before. */
++		yk_spl_stamp(YK_SPL_DIRECT, 2);
++		return 0;
++	}
++	memcpy(buf, src, pg);
++
++	rest = roundup(count - pg, pg);
++	yk_spl_stamp(YK_SPL_ROM_DL_BEGIN, rest);
++	if (rom_api_download_image(buf + pg, 0, rest) != ROM_API_OKAY) {
++		printf("Failure download %d\n", rest);
++		return -1;
++	}
++	yk_spl_stamp(YK_SPL_ROM_DL_END, 0);
++	ss->end += rest;
++
++	over = pg + rest - count;
++	if (over)
++		memcpy(src + count, buf + count, over);
++
++	if (memcmp(buf + count - YK_MARK, ss->direct_tail, YK_MARK)) {
++		/*
++		 * The stream is consumed and the payload at its load address
++		 * is not the one the FIT describes: nothing to fall back to.
++		 */
++		printf("direct load: the payload's end at 0x%lx is not the FIT's\n",
++		       (ulong)(buf + count - YK_MARK));
++		hang();
++	}
++
++	yk_spl_stamp(YK_SPL_DIRECT, 1);
++	return 1;
++}
++#else
++static inline void yk_direct_setup(struct stream_state *ss, const void *fit) {}
++static inline int yk_direct_read(struct stream_state *ss, u8 *src, ulong count,
++				 u8 *buf)
++{
++	return 0;
++}
++#endif
++
+ static ulong spl_romapi_read_stream(struct spl_load_info *load, ulong sector,
+ 			       ulong count, void *buf)
+ {
+@@ -140,6 +287,16 @@ static ulong spl_romapi_read_stream(struct spl_load_info *load, ulong sector,
+ 	u32 bytes;
+ 	int ret;
+ 
++	yk_spl_stamp(YK_SPL_IMG_BEGIN, (u32)(ulong)buf);
++
++	ret = yk_direct_read(ss, (u8 *)sector, count, buf);
++	if (ret < 0)
++		return 0;
++	if (ret > 0) {
++		yk_spl_stamp(YK_SPL_IMG_END, count);
++		return count;
++	}
++
+ 	if (end > ss->end) {
+ 		bytes = end - ss->end;
+ 		bytes += ss->pagesize - 1;
+@@ -147,17 +304,20 @@ static ulong spl_romapi_read_stream(struct spl_load_info *load, ulong sector,
+ 		bytes *= ss->pagesize;
+ 
+ 		debug("downloading another 0x%x bytes\n", bytes);
++		yk_spl_stamp(YK_SPL_ROM_DL_BEGIN, bytes);
+ 		ret = rom_api_download_image(ss->end, 0, bytes);
+ 
+ 		if (ret != ROM_API_OKAY) {
+ 			printf("Failure download %d\n", bytes);
+ 			return 0;
+ 		}
++		yk_spl_stamp(YK_SPL_ROM_DL_END, 0);
+ 
+ 		ss->end += bytes;
+ 	}
+ 
+ 	memcpy(buf, (void *)(sector), count);
++	yk_spl_stamp(YK_SPL_IMG_END, count);
+ 	return count;
+ }
+ 
+@@ -177,17 +337,29 @@ static ulong spl_ram_load_read(struct spl_load_info *load, ulong sector,
+ 	return count;
+ }
+ 
+-static u8 *search_fit_header(u8 *p, int size)
++static u8 *search_fit_header_step(u8 *p, int size, int step)
+ {
+ 	int i;
+ 
+-	for (i = 0; i < size; i += 4)
++	for (i = 0; i < size; i += step)
+ 		if (genimg_get_format(p + i) == IMAGE_FORMAT_FIT)
+ 			return p + i;
+ 
+ 	return NULL;
+ }
+ 
++static u8 *search_fit_header(u8 *p, int size)
++{
++	/*
++	 * SPL_YK_FIT_PAGE_SCAN: the FIT starts at a multiple of 512 bytes in
++	 * the image and the ROM hands out whole 512-byte blocks, so a header
++	 * can only be at a block's start. (Should that ever not hold,
++	 * spl_romapi_load_image_stream() searches every fourth byte again.)
++	 */
++	return search_fit_header_step(p, size,
++				      IS_ENABLED(CONFIG_SPL_YK_FIT_PAGE_SCAN) ? 512 : 4);
++}
++
+ static u8 *search_container_header(u8 *p, int size)
+ {
+ 	int i = 0;
+@@ -252,6 +424,15 @@ static int img_total_size(void *img_hdr)
+ 	return 0;
+ }
+ 
++#if defined(CONFIG_SPL_BUILD) && IS_ENABLED(CONFIG_SPL_YK_STAMPS)
++/* What the ROM says it booted from, for the stamp table's header */
++static u32 yk_boot_dev __section(".data");
++static u32 yk_boot_stage __section(".data");
++#else
++#define yk_boot_dev	0
++#define yk_boot_stage	0
++#endif
++
+ static int spl_romapi_load_image_stream(struct spl_image_info *spl_image,
+ 					struct spl_boot_device *bootdev)
+ {
+@@ -288,11 +469,20 @@ static int spl_romapi_load_image_stream(struct spl_image_info *spl_image,
+ 			break;
+ 	}
+ 
++	if (!phdr && IS_ENABLED(CONFIG_SPL_YK_FIT_PAGE_SCAN) &&
++	    IS_ENABLED(CONFIG_SPL_LOAD_FIT))
++		phdr = search_fit_header_step((u8 *)CONFIG_SPL_IMX_ROMAPI_LOADADDR,
++					      p - (u8 *)CONFIG_SPL_IMX_ROMAPI_LOADADDR, 4);
++
+ 	if (!phdr) {
+ 		puts("Can't found uboot image in 640K range\n");
+ 		return -1;
+ 	}
+ 
++	yk_spl_stamp(YK_SPL_FIT_FOUND, (u32)(phdr - (u8 *)CONFIG_SPL_IMX_ROMAPI_LOADADDR));
++	yk_spl_boot_info(yk_boot_dev, yk_boot_stage, pagesize,
++			 (u32)(p - (u8 *)CONFIG_SPL_IMX_ROMAPI_LOADADDR) / 1024);
++
+ 	if (p - phdr < img_header_size()) {
+ 		ret = rom_api_download_image(p, 0, pg);
+ 
+@@ -326,12 +516,15 @@ static int spl_romapi_load_image_stream(struct spl_image_info *spl_image,
+ 		}
+ 	}
+ 
++	yk_spl_stamp(YK_SPL_FIT_HEADER, (u32)img_info_size(phdr));
++
+ 	if (IS_ENABLED(CONFIG_SPL_LOAD_FIT)) {
+ 		struct stream_state ss;
+ 
+ 		ss.base = phdr;
+ 		ss.end = p;
+ 		ss.pagesize = pagesize;
++		yk_direct_setup(&ss, phdr);
+ 
+ 		memset(&load, 0, sizeof(load));
+ 		spl_set_bl_len(&load, 1);
+@@ -381,6 +574,12 @@ int board_return_to_bootrom(struct spl_image_info *spl_image,
+ 	if (ret != ROM_API_OKAY)
+ 		goto err;
+ 
++#if defined(CONFIG_SPL_BUILD) && IS_ENABLED(CONFIG_SPL_YK_STAMPS)
++	yk_boot_dev = boot;
++	yk_boot_stage = bstage;
++#endif
++	yk_spl_stamp(YK_SPL_LOAD_BEGIN, boot);
++
+ 	printf("Boot Stage: ");
+ 
+ 	switch (bstage) {
+diff --git a/board/toradex/verdin-imx8mp/spl.c b/board/toradex/verdin-imx8mp/spl.c
+index 73729a42..cb3bd6ab 100644
+--- a/board/toradex/verdin-imx8mp/spl.c
++++ b/board/toradex/verdin-imx8mp/spl.c
+@@ -8,6 +8,7 @@
+ #include <init.h>
+ #include <log.h>
+ #include <spl.h>
++#include <yk_spl.h>
+ #include <asm/global_data.h>
+ #include <asm/arch/clock.h>
+ #include <asm/arch/imx8mp_pins.h>
+@@ -30,33 +31,112 @@ int spl_board_boot_device(enum boot_device boot_dev_spl)
+ 	return BOOT_DEVICE_BOOTROM;
+ }
+ 
++/*
++ * The dual-rank values of the registers lpddr4_single_rank_training_patch()
++ * rewrites (lpddr4_timing.c: ddr_ddrc_cfg and the four message blocks as
++ * they are before the patch), to go back to them when the single-rank
++ * configuration is tried first and fails (SPL_YK_SINGLE_RANK_FIRST).
++ */
++static const struct dram_cfg_param yk_dual_rank_ddrc[] = {
++	{ 0x3d400000, 0xa3080020 },
++	{ 0x3d400200, 0x17 },
++	{ 0x3d40021c, 0xf08 },
++};
++
++static const struct dram_cfg_param yk_dual_rank_fsp[] = {
++	{ 0x54012, 0x310 },
++	{ 0x5402c, 0x3 },
++};
++
++static void yk_cfg_set(struct dram_cfg_param *cfg, unsigned int cfg_num,
++		       const struct dram_cfg_param *val, unsigned int val_num)
++{
++	unsigned int i, j;
++
++	for (i = 0; i < cfg_num; i++)
++		for (j = 0; j < val_num; j++)
++			if (cfg[i].reg == val[j].reg)
++				cfg[i].val = val[j].val;
++}
++
++static void yk_dual_rank_training_patch(void)
++{
++	unsigned int i;
++
++	yk_cfg_set(dram_timing.ddrc_cfg, dram_timing.ddrc_cfg_num,
++		   yk_dual_rank_ddrc, ARRAY_SIZE(yk_dual_rank_ddrc));
++	for (i = 0; i < dram_timing.fsp_msg_num; i++)
++		yk_cfg_set(dram_timing.fsp_msg[i].fsp_cfg,
++			   dram_timing.fsp_msg[i].fsp_cfg_num,
++			   yk_dual_rank_fsp, ARRAY_SIZE(yk_dual_rank_fsp));
++}
++
++/* One ddr_init() with the tables as they stand; ranks: 2 dual, 1 single. */
++static int yk_ddr_init(u32 ranks)
++{
++	int ret;
++
++	yk_spl_stamp(YK_SPL_DDR_BEGIN, ranks);
++	ret = ddr_init(&dram_timing);
++	yk_spl_stamp(YK_SPL_DDR_END, ret ? 1 : 0);
++	return ret;
++}
++
+ void spl_dram_init(void)
+ {
++	if (IS_ENABLED(CONFIG_SPL_YK_SINGLE_RANK_FIRST)) {
++		lpddr4_single_rank_training_patch();
++		if (!yk_ddr_init(1)) {
++			puts("DDR configured as single rank\n");
++			yk_spl_stamp(YK_SPL_DDR_DONE, 1);
++			return;
++		}
++
++		yk_dual_rank_training_patch();
++		if (!yk_ddr_init(2)) {
++			puts("DDR configured as dual rank\n");
++			yk_spl_stamp(YK_SPL_DDR_DONE, 2);
++			return;
++		}
++		puts("DDR configuration failed\n");
++		yk_spl_stamp(YK_SPL_DDR_DONE, 0);
++		yk_spl_quiet_flush();
++		return;
++	}
++
+ 	/*
+ 	 * Try configuring for dual rank memory falling back to single rank
+ 	 */
+-	if (!ddr_init(&dram_timing)) {
++	if (!yk_ddr_init(2)) {
+ 		puts("DDR configured as dual rank\n");
++		yk_spl_stamp(YK_SPL_DDR_DONE, 2);
+ 		return;
+ 	}
+ 
+ 	lpddr4_single_rank_training_patch();
+-	if (!ddr_init(&dram_timing)) {
++	if (!yk_ddr_init(1)) {
+ 		puts("DDR configured as single rank\n");
++		yk_spl_stamp(YK_SPL_DDR_DONE, 1);
+ 		return;
+ 	}
+ 	puts("DDR configuration failed\n");
++	yk_spl_stamp(YK_SPL_DDR_DONE, 0);
++	yk_spl_quiet_flush();
+ }
+ 
+ void spl_board_init(void)
+ {
+-	if (IS_ENABLED(CONFIG_FSL_CAAM)) {
++	if (IS_ENABLED(CONFIG_FSL_CAAM) && !IS_ENABLED(CONFIG_SPL_YK_NO_CAAM)) {
+ 		struct udevice *dev;
+ 		int ret;
+ 
++		yk_spl_stamp(YK_SPL_CAAM_BEGIN, 0);
+ 		ret = uclass_get_device_by_driver(UCLASS_MISC, DM_DRIVER_GET(caam_jr), &dev);
+ 		if (ret)
+ 			printf("Failed to initialize caam_jr: %d\n", ret);
++		yk_spl_stamp(YK_SPL_CAAM_END, ret ? 1 : 0);
++	} else {
++		yk_spl_stamp(YK_SPL_CAAM_END, 2);
+ 	}
+ 
+ 	/*
+@@ -70,6 +150,7 @@ void spl_board_init(void)
+ 	clock_enable(CCGR_GIC, 1);
+ 
+ 	puts("Normal Boot\n");
++	yk_spl_stamp(YK_SPL_BOARD_INIT_DONE, 0);
+ }
+ 
+ #define I2C_PAD_CTRL (PAD_CTL_DSE6 | PAD_CTL_HYS | PAD_CTL_PUE | PAD_CTL_PE)
+@@ -144,6 +225,8 @@ void board_init_f(ulong dummy)
+ {
+ 	int ret;
+ 
++	yk_spl_stamp(YK_SPL_BOARD_INIT_F, 0);
++
+ 	arch_cpu_init();
+ 
+ 	init_uart_clk(1);
+@@ -156,15 +239,21 @@ void board_init_f(ulong dummy)
+ 		hang();
+ 	}
+ 
++	yk_spl_stamp(YK_SPL_EARLY_INIT_DONE, 0);
++
+ 	preloader_console_init();
+ 
++	yk_spl_stamp(YK_SPL_CONSOLE_DONE, 0);
++
+ 	enable_tzc380();
+ 
+ 	/* Adjust PMIC voltage to 1.0V for 800 MHz */
+ 	setup_i2c(0, CONFIG_SYS_I2C_SPEED, 0x7f, &i2c_pad_info1);
+ 
+ 	/* PMIC initialization */
++	yk_spl_stamp(YK_SPL_PMIC_BEGIN, 0);
+ 	power_init_board();
++	yk_spl_stamp(YK_SPL_PMIC_END, 0);
+ 
+ 	/* DDR initialization */
+ 	spl_dram_init();
+diff --git a/common/console.c b/common/console.c
+index aa3053bc..9eb23714 100644
+--- a/common/console.c
++++ b/common/console.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <common.h>
++#include <yk_spl.h>
+ #include <console.h>
+ #include <debug_uart.h>
+ #include <display_options.h>
+@@ -693,6 +694,9 @@ void putc(const char c)
+ 	if (!gd)
+ 		return;
+ 
++	if (yk_spl_quiet_putc(c))
++		return;
++
+ 	console_record_putc(c);
+ 
+ 	/* sandbox can send characters to stdout before it has a console */
+@@ -734,6 +738,9 @@ void puts(const char *s)
+ 	if (!gd)
+ 		return;
+ 
++	if (yk_spl_quiet_puts(s))
++		return;
++
+ 	console_record_puts(s);
+ 
+ 	/* sandbox can send characters to stdout before it has a console */
+diff --git a/common/spl/Kconfig b/common/spl/Kconfig
+index 6405374b..55a0e50f 100644
+--- a/common/spl/Kconfig
++++ b/common/spl/Kconfig
+@@ -1515,6 +1515,8 @@ config SPL_AT91_MCK_BYPASS
+ 	  that needs driving on both XIN and XOUT lines.
+ endmenu
+ 
++source "common/spl/Kconfig.yk"
++
+ config TPL
+ 	depends on SUPPORT_TPL
+ 	bool "Enable TPL"
+diff --git a/common/spl/Kconfig.yk b/common/spl/Kconfig.yk
+new file mode 100644
+index 00000000..f1fef4b0
+--- /dev/null
++++ b/common/spl/Kconfig.yk
+@@ -0,0 +1,74 @@
++# SPDX-License-Identifier: GPL-2.0+
++#
++# The showcase's switches for the Verdin iMX8M Plus SPL (spl-imx8mp/ of the
++# slint-zephyr-yakogl mixed-criticality UI repository). All default to n:
++# with none set, the SPL is byte for byte the SPL without this patch.
++
++menu "Boot time: measurement and reductions (Verdin iMX8M Plus)"
++	depends on SPL && IMX8MP
++
++config SPL_YK_STAMPS
++	bool "Stamp the system counter at the SPL's stages and hand the table on"
++	help
++	  The system counter (CNTPCT_EL0) at the SPL's stages, kept in a table
++	  in the SPL's .data and copied to DDR at 0x41000800 just before the
++	  jump to TF-A (include/yk_spl.h): the second half of the page in
++	  which the second-stage loader leaves its own stamps, for the image
++	  after it to print. Nothing is printed by the SPL. The table's
++	  header also holds what the Boot ROM left in the counter: its clock
++	  gate, control register and count before timer_init().
++
++config SPL_YK_DIRECT_LOAD
++	bool "Let the ROM stream the FIT's firmware payload to its load address"
++	depends on SPL_LOAD_FIT && SPL_BOOTROM_SUPPORT
++	help
++	  In stream mode (eMMC boot partition, USB) the SPL downloads the FIT's
++	  images into a buffer at SPL_IMX_ROMAPI_LOADADDR and copies each to
++	  its load address with the data cache off. With this option the
++	  image whose FIT node carries "yk,head" and "yk,tail" (sixteen bytes
++	  each, the payload's first and last) is downloaded by the ROM
++	  straight to its load address, after its first page was downloaded to
++	  the buffer and compared with "yk,head". A FIT without the two
++	  properties, or a first page that differs, is loaded by the copying
++	  path as before. A payload whose last sixteen bytes differ from
++	  "yk,tail" after the download is not started.
++
++config SPL_YK_QUIET
++	bool "Print nothing on the way to the next stage unless something fails"
++	depends on SPL_SERIAL
++	help
++	  Console output is kept in a 1 KiB ring in the SPL's .data instead
++	  of being sent (each character holds the boot for its time at the
++	  UART's rate). hang(), panic() and a failed DDR configuration send
++	  the ring first, so a failure reads as it does without this option.
++
++config SPL_YK_NO_CAAM
++	bool "Do not probe the CAAM job ring (no RNG instantiation) in the SPL"
++	help
++	  spl_board_init() probes caam_jr, which instantiates the CAAM's RNG
++	  state handles. Nothing after the SPL in the showcase's chain uses
++	  the CAAM. With this option the probe is left out.
++
++config SPL_YK_FIT_PAGE_SCAN
++	bool "Look for the FIT header at 512-byte boundaries of the stream first"
++	depends on SPL_LOAD_FIT && SPL_BOOTROM_SUPPORT
++	help
++	  In stream mode the SPL tests every fourth byte of each kilobyte it
++	  downloads for a FIT header. The FIT lies at a multiple of 512 bytes
++	  in the image and the ROM delivers whole 512-byte blocks, so only
++	  the block boundaries are tested; if no header shows in the 640 KiB
++	  the SPL allows, what was downloaded is tested again every fourth
++	  byte.
++
++config SPL_YK_SINGLE_RANK_FIRST
++	bool "Try the single-rank LPDDR4 configuration before the dual-rank one"
++	help
++	  spl_dram_init() trains for dual rank first and falls back to single
++	  rank. This option turns the order round. Only for a module known
++	  to be single rank: a dual-rank module trains in the single-rank
++	  configuration too, and then runs with one rank.
++
++config SPL_YK_SUPPORT
++	def_bool SPL_YK_STAMPS || SPL_YK_QUIET
++
++endmenu
+diff --git a/common/spl/spl.c b/common/spl/spl.c
+index e06bc75d..bb74104b 100644
+--- a/common/spl/spl.c
++++ b/common/spl/spl.c
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include <common.h>
++#include <yk_spl.h>
+ #include <bloblist.h>
+ #include <binman_sym.h>
+ #include <bootstage.h>
+@@ -679,6 +680,8 @@ void board_init_r(gd_t *dummy1, ulong dummy2)
+ 
+ 	debug(">>" SPL_TPL_PROMPT "board_init_r()\n");
+ 
++	yk_spl_stamp(YK_SPL_BOARD_INIT_R, 0);
++
+ 	spl_set_bd();
+ 
+ 	if (IS_ENABLED(CONFIG_SPL_SYS_MALLOC)) {
+@@ -816,6 +819,9 @@ void board_init_r(gd_t *dummy1, ulong dummy2)
+ 	}
+ 
+ 	spl_board_prepare_for_boot();
++	yk_spl_stamp(YK_SPL_JUMP, (u32)spl_image.entry_point);
++	yk_spl_publish();
++
+ 	jump_to_image(&spl_image);
+ }
+ 
+diff --git a/drivers/ddr/imx/phy/ddrphy_train.c b/drivers/ddr/imx/phy/ddrphy_train.c
+index cd905f95..6d682ce1 100644
+--- a/drivers/ddr/imx/phy/ddrphy_train.c
++++ b/drivers/ddr/imx/phy/ddrphy_train.c
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include <common.h>
++#include <yk_spl.h>
+ #include <log.h>
+ #include <linux/kernel.h>
+ #include <asm/arch/ddr.h>
+@@ -36,7 +37,9 @@ int ddr_cfg_phy(struct dram_timing_info *dram_timing)
+ 
+ 		/* load the dram training firmware image */
+ 		dwc_ddrphy_apb_wr(0xd0000, 0x0);
++		yk_spl_stamp(YK_SPL_DDR_FW_BEGIN, i | (fsp_msg->fw_type << 8));
+ 		ddr_load_train_firmware(fsp_msg->fw_type);
++		yk_spl_stamp(YK_SPL_DDR_FW_END, i);
+ 
+ 		/* load the frequency set point message block parameter */
+ 		dram_cfg = fsp_msg->fsp_cfg;
+@@ -56,6 +59,7 @@ int ddr_cfg_phy(struct dram_timing_info *dram_timing)
+ 		 * 4. read the message block result.
+ 		 * -------------------------------------------------------------
+ 		 */
++		yk_spl_stamp(YK_SPL_DDR_TRAIN_BEGIN, i | (fsp_msg->drate << 8));
+ 		dwc_ddrphy_apb_wr(0xd0000, 0x1);
+ 		dwc_ddrphy_apb_wr(0xd0099, 0x9);
+ 		dwc_ddrphy_apb_wr(0xd0099, 0x1);
+@@ -63,6 +67,7 @@ int ddr_cfg_phy(struct dram_timing_info *dram_timing)
+ 
+ 		/* Wait for the training firmware to complete */
+ 		ret = wait_ddrphy_training_complete();
++		yk_spl_stamp(YK_SPL_DDR_TRAIN_END, i | ((ret ? 1 : 0) << 8));
+ 		if (ret)
+ 			return ret;
+ 
+diff --git a/include/yk_spl.h b/include/yk_spl.h
+new file mode 100644
+index 00000000..7a6e37ef
+--- /dev/null
++++ b/include/yk_spl.h
+@@ -0,0 +1,113 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++/*
++ * The showcase's boot-time switches in the Verdin iMX8M Plus SPL
++ * (common/spl/Kconfig.yk). With a switch off its calls here are empty
++ * inline functions, so the SPL is the code it was without the patch.
++ *
++ * The stamp table's layout and the stage ids are an agreement with the image
++ * that prints them (the showcase's include/cluster/spl_stamps.h): change
++ * both in the same step.
++ */
++#ifndef __YK_SPL_H
++#define __YK_SPL_H
++
++#include <linux/kconfig.h>
++#include <linux/types.h>
++
++/* Where the table goes just before the jump to TF-A: the second half of
++ * the page at 0x41000000, whose first 72 bytes the second-stage loader
++ * writes ('BS2T'). DDR, inside the loader's own 32 MiB, 12 MiB past the
++ * largest loader image the boot partition can hold. */
++#define YK_SPL_STAMP_ADDR	0x41000800UL
++#define YK_SPL_STAMP_MAGIC	0x544c5053U	/* 'SPLT' */
++#define YK_SPL_STAMP_VERSION	1U
++#define YK_SPL_STAMP_SLOTS	96U
++
++/* yk_spl_table.flags: the switches this SPL was built with */
++#define YK_SPL_F_DIRECT_LOAD		0x01U
++#define YK_SPL_F_QUIET			0x02U
++#define YK_SPL_F_NO_CAAM		0x04U
++#define YK_SPL_F_FIT_PAGE_SCAN		0x08U
++#define YK_SPL_F_SINGLE_RANK_FIRST	0x10U
++
++/* The stages. "arg" is what the comment says, 0 otherwise. */
++enum yk_spl_stage {
++	YK_SPL_BOARD_INIT_F = 1,	/* board_init_f(): the first C code */
++	YK_SPL_TIMER_INIT,		/* timer_init() is about to enable the counter */
++	YK_SPL_EARLY_INIT_DONE,		/* clocks, pins, the driver model are up */
++	YK_SPL_CONSOLE_DONE,		/* the UART is up, the banner printed */
++	YK_SPL_PMIC_BEGIN,		/* power_init_board() */
++	YK_SPL_PMIC_END,
++	YK_SPL_DDR_BEGIN,		/* ddr_init(); arg: 2 dual rank, 1 single rank */
++	YK_SPL_DDR_FW_BEGIN,		/* training firmware load; arg: setpoint | fw type << 8 */
++	YK_SPL_DDR_FW_END,
++	YK_SPL_DDR_TRAIN_BEGIN,		/* the PHY's firmware starts; arg: setpoint | Mbps << 8 */
++	YK_SPL_DDR_TRAIN_END,		/* arg: setpoint | (1 if it failed) << 8 */
++	YK_SPL_DDR_END,			/* ddr_init() returned; arg: 0 ok, 1 failed */
++	YK_SPL_DDR_DONE,		/* spl_dram_init() done; arg: 2 dual, 1 single, 0 none */
++	YK_SPL_BOARD_INIT_R,		/* board_init_r() */
++	YK_SPL_CAAM_BEGIN,		/* the caam_jr probe (RNG instantiation) */
++	YK_SPL_CAAM_END,		/* arg: 0 ok, 1 failed, 2 left out */
++	YK_SPL_BOARD_INIT_DONE,		/* spl_board_init() done */
++	YK_SPL_LOAD_BEGIN,		/* the ROM API loader starts; arg: the ROM's boot device word */
++	YK_SPL_FIT_FOUND,		/* FIT header seen; arg: its offset in the stream buffer */
++	YK_SPL_FIT_HEADER,		/* the whole FIT header is in memory; arg: its size */
++	YK_SPL_IMG_BEGIN,		/* a FIT image is asked for; arg: destination address */
++	YK_SPL_ROM_DL_BEGIN,		/* a ROM download for it; arg: bytes */
++	YK_SPL_ROM_DL_END,
++	YK_SPL_IMG_END,			/* the image is at its destination; arg: bytes */
++	YK_SPL_DIRECT,			/* direct load; arg: 1 taken, 2 head differs (copied),
++					 * 3 not applicable (copied) */
++	YK_SPL_JUMP,			/* about to jump; arg: entry point */
++};
++
++struct yk_spl_rec {
++	u32 id;		/* enum yk_spl_stage */
++	u32 arg;
++	u64 t;		/* CNTPCT_EL0 */
++};
++
++struct yk_spl_table {
++	u32 magic;	/* written last, in DDR only */
++	u32 version;
++	u32 count;	/* stamps taken; those past "slots" are lost */
++	u32 slots;
++	u32 cntfrq;	/* CNTFRQ_EL0 as the ROM left it */
++	u32 flags;	/* YK_SPL_F_* */
++	u32 ccgr_sctr;	/* CCM CCGR57 (the counter's clock gate) as the ROM left it */
++	u32 cntcr;	/* SYS_CTR CNTCR before timer_init() wrote it */
++	u64 entry_cntpct;	/* CNTPCT_EL0 at the SPL's first instructions */
++	u64 cntcv;	/* SYS_CTR CNTCV before timer_init() */
++	u32 boot_dev;	/* ROM API: QUERY_BT_DEV */
++	u32 boot_stage;	/* ROM API: QUERY_BT_STAGE */
++	u32 pagesize;	/* ROM API: QUERY_PAGE_SZ */
++	u32 searched;	/* kilobytes downloaded until the FIT header showed */
++	struct yk_spl_rec rec[YK_SPL_STAMP_SLOTS];
++};
++
++#if defined(CONFIG_SPL_BUILD) && IS_ENABLED(CONFIG_SPL_YK_STAMPS)
++void yk_spl_stamp(u32 id, u32 arg);
++void yk_spl_ccgr_probe(void);
++void yk_spl_counter_probe(void);
++void yk_spl_boot_info(u32 boot_dev, u32 boot_stage, u32 pagesize, u32 searched);
++void yk_spl_publish(void);
++#else
++static inline void yk_spl_stamp(u32 id, u32 arg) {}
++static inline void yk_spl_ccgr_probe(void) {}
++static inline void yk_spl_counter_probe(void) {}
++static inline void yk_spl_boot_info(u32 boot_dev, u32 boot_stage, u32 pagesize,
++				    u32 searched) {}
++static inline void yk_spl_publish(void) {}
++#endif
++
++#if defined(CONFIG_SPL_BUILD) && IS_ENABLED(CONFIG_SPL_YK_QUIET)
++bool yk_spl_quiet_putc(const char c);
++bool yk_spl_quiet_puts(const char *s);
++void yk_spl_quiet_flush(void);
++#else
++static inline bool yk_spl_quiet_putc(const char c) { return false; }
++static inline bool yk_spl_quiet_puts(const char *s) { return false; }
++static inline void yk_spl_quiet_flush(void) {}
++#endif
++
++#endif /* __YK_SPL_H */
+diff --git a/lib/hang.c b/lib/hang.c
+index 3cfb06e9..59827755 100644
+--- a/lib/hang.c
++++ b/lib/hang.c
+@@ -9,6 +9,7 @@
+ 
+ #include <bootstage.h>
+ #include <hang.h>
++#include <yk_spl.h>
+ #include <stdio.h>
+ #include <os.h>
+ 
+@@ -22,6 +23,7 @@
+  */
+ void hang(void)
+ {
++	yk_spl_quiet_flush();
+ #if !defined(CONFIG_SPL_BUILD) || \
+ 		(CONFIG_IS_ENABLED(LIBCOMMON_SUPPORT) && \
+ 		 CONFIG_IS_ENABLED(SERIAL))
+diff --git a/lib/panic.c b/lib/panic.c
+index 0f578b5b..6ae4a73d 100644
+--- a/lib/panic.c
++++ b/lib/panic.c
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <hang.h>
++#include <yk_spl.h>
+ #if !defined(CONFIG_PANIC_HANG)
+ #include <command.h>
+ #endif
+@@ -20,6 +21,7 @@ static void panic_finish(void) __attribute__ ((noreturn));
+ 
+ static void panic_finish(void)
+ {
++	yk_spl_quiet_flush();
+ 	putc('\n');
+ #if defined(CONFIG_PANIC_HANG)
+ 	hang();
