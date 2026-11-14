@@ -256,12 +256,31 @@ Parts of this file predate steps 6 to 9, which changed three things:
   the page before it publishes, and is run on the host against
   [`src/app_frame.c`](src/app_frame.c) and
   [`src/frame_policy.c`](src/frame_policy.c) (`tests/link_ring`). It has not
-  run on a board, and it does not start this firmware or bring the panel up.
+  run on a board.
   One thing it does that the example never did: while the application slot is
   down it publishes a frame with `app_alive = 0` and no buffer (`pa = 0`), so
   that this firmware refuses it and shows its fallback picture; the status
   block then reads `ring_verdict` 5 (bad address) and `ring_rejected` counts
   for as long as the application is down.
+- **The Supervisor can start this firmware** (its `route3.conf`;
+  `supervisor/core/m7_boot.c`, `panel_imx8mp.c`). It takes the firmware from
+  a blob the second-stage loader places in DDR
+  (`sdk/tools/m7split.py` makes it from this build's ELF: one record per
+  loadable segment, the vector table for the ITCM among them), copies it to
+  the ITCM and to this firmware's code region, hands over the ring's session
+  in `m7_control.a53_session` and releases the core. It brings the panel up
+  with the backlight off, publishes no frame before the panel runs, and
+  stops this core again if it is not seen beating within 3 s or the panel is
+  not up 1 s after the release, which is inside this firmware's own deadline
+  for a first frame (`CONFIG_MCUI_M7_FIRST_FRAME_WAIT_MS`). It writes the
+  A53's half of the boot timeline page, `CLUSTER_TL_A53_APP_FRAME1` included,
+  which [`src/main.c`](src/main.c) reads. For that route this firmware has to
+  be built with `CONFIG_MCUI_M7_TAKEOVER_AT_BOOT=y`;
+  [`scripts/route3-payload.sh`](scripts/route3-payload.sh) refuses a build
+  without it and makes the loader's payload from the two builds. Tested on
+  the host against this firmware's ring code (`tests/m7_boot`); not run on a
+  board. The plan for the first run is `docs/imx8mp-route3-first-run.md` at
+  the repository's top (Japanese).
 - **The M7 owns the vehicle state and the background**
   ([`docs/step9-vehicle-and-background.md`](docs/step9-vehicle-and-background.md)),
   and composites in place at the panel's rate

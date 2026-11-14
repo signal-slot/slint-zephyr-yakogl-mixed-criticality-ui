@@ -109,6 +109,10 @@ scripts/run-tests.sh                 # twister: tests/ 配下を qemu_cortex_a53
 | `tests/supervisor` | qemu_cortex_a53 | 署名拒否、ABI 拒否、非特権実行、不正メモリ、MMIO、スタック溢れ、capability、終了通知、ゼロ除算と入力連動再試行、40 回の crash/reclaim で heap 不変、crash loop 検出 |
 | `tests/sd_update` | qemu_cortex_a53 | SD 起動、書き換えなし交換、署名不正時のフォールバック、trial 中 crash loop の rollback、アプリデータ領域 |
 | `tests/link_ring` | native_sim | Supervisor の frame ring producer（`supervisor/core/link_ring_core.c`）を M7 の consumer（`platform/fw_imx8mp/src/app_frame.c`、`frame_policy.c`）と 1 つのメモリブロック上で動かす。publish と shown、バッファ再利用の規則、双方向の heartbeat 喪失、車両ページからスナップショットへの写像、別のマップや別の ring version の M7、連番の折り返し |
+| `tests/m7_boot` | native_sim | Supervisor による M7 の起動（`supervisor/core/m7_boot_core.c`）を、M7 のメモリ（TCM と DDR）のモデル、`link_ring_core.c`、M7 の consumer と合わせて動かす。イメージはビルド時に `sdk/tools/m7split.py` が書いたもの。配置が ELF のセグメントと一致すること、壊れたイメージの拒否、TCM の読み戻し不一致、リリースまでの順序、M7 が上がる場合、上がらない場合、遅れる場合、パネルが失敗する場合、起動タイムラインのページ |
+
+M7 の ELF を Supervisor 用のイメージに変える `sdk/tools/m7split.py` は、twister の外で
+`python3 sdk/tools/test_m7split.py` が確かめる（`M7_ELF=<M7 の zephyr.elf>` を付けると実物も通す）。
 
 リッチ UI と安全レイヤの重なりはホストで描いて照合する（twister の外。`tools/uicheck/check.py` が
 何を問うかを書いている）:
@@ -338,8 +342,9 @@ Supervisor 側の frame ring producer はホスト試験まで済んでいる（
 
 route 3 の A53 側をこのリポジトリの Supervisor にする作業の途中である。yakogl のボード変種
 `verdin_imx8mp/mimx8ml8/a53/direct`（TF-A が BL33 として起動するイメージ）向けに、GPU のリッチ UI 付きで
-ビルドでき、platform link は M7 への frame ring の producer になっている。M7 の起動とパネルの立ち上げは
-まだ無いので、このイメージはまだ route 3 として動かない。
+ビルドでき、platform link は M7 への frame ring の producer になっている。`route3.conf` を足すと、
+M7 の起動、パネルの立ち上げ、ウォッチドッグ、起動タイムラインの記録が入り、電源投入起動のイメージに
+なる（次の節）。どちらも実機では動かしていない。
 
 ```sh
 west build -p always -b verdin_imx8mp/mimx8ml8/a53/direct -d build/sup_imx8mp supervisor -- \
@@ -383,10 +388,10 @@ west build -p always -b verdin_imx8mp/mimx8ml8/a53/direct -d build/sup_imx8mp su
     動いていた M7 が止まった場合は、最後に出したフレームのバッファには描かない。
   - ring を使わないイメージには、スタブ `supervisor/core/link_none.c` を
     `-DCONFIG_MCUI_LINK_RING=n -DCONFIG_MCUI_LINK_NONE=y` で選べる（フレームを描いて捨てる）。
-- まだ無いもの: M7 イメージのロードと起動、パネルの立ち上げ（このボード変種の devicetree は表示チェーンを
-  有効にしているので yakogl の表示ドライバはリンクされるが、Supervisor は `imx8mp_display_on()` を
-  呼ばない）、A53 の再起動（`include/cluster/a53_power.h`）、起動タイムラインのページへの記録、
-  ウォッチドッグ、ブートイメージ。それぞれをどこにつなぐかは `link_ring.c` の先頭のコメントにある。
+- `route3.conf` を付けないこのイメージは、M7 を起動せず、パネルに触らず、ウォッチドッグも持たない。
+  M7 を別の手段で起動した場合のためのイメージである。
+- まだ無いもの: A53 の再起動（`include/cluster/a53_power.h`）。どこにつなぐかは `link_ring.c` の先頭の
+  コメントにある。
 - `CONFIG_KERNEL_VM_SIZE` はボード設定で 0x14000000 にしてある（`richui.conf` 付きのイメージは
   RAM 約 145 MiB、GPU carveout の写像が 64 MiB、ring のバッファ 4 枚の写像が 16 MiB）。
 - 確かめたのはビルドとホスト試験（`tests/link_ring`）まで。producer の相手は M7 の実コード
@@ -395,6 +400,102 @@ west build -p always -b verdin_imx8mp/mimx8ml8/a53/direct -d build/sup_imx8mp su
   （`richui.conf`）の組み合わせ、ボード層無しでの GC7000 ドライバの初期化、carveout の外にある
   ring のバッファへ GPU が描けること、500 µs のポーリングでフレームが vsync に間に合うことは、
   実機で確かめる必要がある。
+
+
+### route 3 の電源投入起動（`route3.conf`、2026-11-14、ビルドとホスト試験のみ）
+
+電源投入から U-Boot 本体も Linux も通らずに Supervisor が起動する経路である。
+Boot ROM、U-Boot SPL、TF-A の次に yakogl の second-stage loader が動き、Supervisor と M7 のイメージを
+DDR に置いて Supervisor へ跳ぶ。M7 の起動、パネル、ウォッチドッグは、yakogl のサンプルイメージが
+していたことを Supervisor が引き受ける。設定は `supervisor/route3.conf` で、ボード設定と `richui.conf` に重ねる。
+`supervisor/direct.conf` は AM62P の loader 経路の設定（RTI ウォッチドッグ、R5F のセグメントとアドレス）なので
+使わない。
+
+```sh
+# Supervisor
+west build -p always -b verdin_imx8mp/mimx8ml8/a53/direct -d build/sup_route3 supervisor -- \
+    -DZEPHYR_EXTRA_MODULES="$MCUI_EXTRA_MODULES" -DEXTRA_CONF_FILE="route3.conf;richui.conf" \
+    -DSLINT_NOSTD_DIR=... -DNOSTD_PATCH_DIR=...
+# M7 ファームウェア（起動時からパネルを持つ設定）
+platform/fw_imx8mp/scripts/build.sh build/m7_route3 -DCONFIG_MCUI_M7_TAKEOVER_AT_BOOT=y
+# loader のペイロード
+platform/fw_imx8mp/scripts/route3-payload.sh "$YAKOGL_DIR" build/sup_route3 build/m7_route3 build/route3
+```
+
+`route3.conf` が足すもの:
+
+- **M7 の起動**（`CONFIG_MCUI_M7_BOOT`、`supervisor/core/m7_boot.c` と `m7_boot_core.c`）。
+  M7 のイメージは Supervisor に埋め込まない。`sdk/tools/m7split.py` が M7 の ELF を 1 つのファイル
+  `m7_boot.img` にする（256 バイトのヘッダと、PT_LOAD ごとのレコード: M7 から見たアドレス、filesz、memsz。
+  ヘッダとデータに CRC-32）。loader はこれをペイロードのセグメントとして `CONFIG_MCUI_M7_BLOB_ADDR`
+  （既定 0x57000000）に置く。loader が書けるのは自分の領域（Supervisor の RAM、0x48000000 から 256 MiB）だけで、
+  M7 が走る ITCM と 0x80000000 の carveout には置けないので、Supervisor がそこへ写す。
+  順序は `m7_boot_core.c` にあり、yakogl の `board_route3.c` から理由ごと引き継いだ:
+  すでに動いている M7 には触らない。前回の起動の M7 が DDR に残した status の magic とページの magic を消す。
+  イメージ全体を検査してから書く。各レコードを remoteproc と同じ規則（filesz バイトを写し、memsz までを 0）で置き、
+  TCM は 32 ビット単位で書いて読み戻す。ring の session を M7 の control ブロックに入れて heartbeat を 1 回進め、
+  TF-A の SiP 呼び出しでコアを放す。放すのはロードの直後で、最初のフレームやパネルを待たない
+  （M7 の起動と安全レイヤの最初の描画が、A53 の GPU の立ち上げと並行して進む）。
+- **パネルの立ち上げ**（`CONFIG_MCUI_PANEL_COLD`、`supervisor/core/panel_imx8mp.c`）。
+  yakogl の表示ドライバの `imx8mp_display_on()` を直接呼ぶ。yakogl のボード層（`CONFIG_YAKOGL_BOARD`）は
+  使わない。この SoC ではボード層がサンプル用の支援ライブラリ（fatal ハンドラ、SNVS への結果の記録、
+  コンソールドライバを兼ねるパネルコンソール、サンプルの寿命で止まるウォッチドッグ）を選び、EGL の窓を
+  GPU の carveout から配って flip するので、Supervisor の `fault.c`、`gpu_gl.c`、`rich_ui.c`、`display.c` と
+  役割が重なる。立ち上げは専用スレッドで GPU の初期化と並行に進め、バックライトは点けない
+  （`CONFIG_YAKOGL_DRV_DISPLAY_IMX8MP_BACKLIGHT_ON_FIRST_SHOW`）。LCDIF は Supervisor の黒いバッファを
+  走査し、M7 が安全レイヤを重ねた最初のフレームへ flip してから自分でバックライトを点ける。
+  パネルが動き出すまで、フレームは ring に publish しない（M7 は最初のフレームで flip し、flip は LCDIF を読む。
+  表示の電源ドメインが落ちている間の LCDIF の読み出しは M7 のバスフォールトになる）。
+- **ウォッチドッグ**（`CONFIG_MCUI_IMX_WDOG`、`supervisor/core/wdog_imx.c`）。PRE_KERNEL_1 で WDOG1 を
+  60 秒、WDOG_B 付きで arm し、1 秒周期のカーネルタイマーから給餌する。AM62P の loader 経路が
+  yakogl の `CONFIG_YAKOGL_AM62P_RTI_SELF_ARM` でしていることと同じ形である。レジスタの手順は yakogl の
+  ドライバライブラリの `yd_imx_wdog_arm()` を使う。yakogl 側の Zephyr コード（`gc_wdog_arm.c`）はボード層の
+  サンプル用ライブラリの一部なので使わない。給餌の上限は既定で無し（`CONFIG_MCUI_IMX_WDOG_SECONDS=0`）。
+  AM62P は 3600 秒で止めてリセットさせるが、このボードでは direct イメージのウォームリセットが戻ることを
+  まだ誰も見ていない。
+- **起動タイムライン**。`include/cluster/boot_timeline.h` のページの A53 側を書く。ページは M7 を放す前に
+  Supervisor が初期化し、`timeline.c` の各ステップ、パネルの立ち上げの開始と終了、M7 のロード、リリース、
+  status ブロックの確認、loader が残した自分の時刻を入れる。M7 は `CLUSTER_TL_A53_APP_FRAME1` を読む。
+- **`.bss` は loader が消す**（`CONFIG_MCUI_BSS_CLEARED_BY_LOADER`）。ペイロードのスクリプトが範囲を
+  ELF から計算して loader に渡す。
+- ログは警告とエラーだけ（`CONFIG_LOG_DEFAULT_LEVEL=2`）。この経路の報告は、最初のフレームがパネルに
+  出たあと main ループから 1 回だけ出る（`[YKWD]`、`[YKM7]`、`[YKTL]`）。
+
+失敗したとき: イメージが無い、壊れている、TCM の読み戻しが合わない、M7 が `CONFIG_MCUI_M7_WAIT_MS`
+（3 秒）以内に上がらない、パネルが上がらない、のどれでも Supervisor は動き続け、理由を 1 回出し、
+M7 はリセットに戻し（または放さず）、リンクは `no M7` を報告する。`mcui stats` に `m7 start: ...` の行が出る。
+
+メモリの使い方:
+
+| 範囲 | 内容 | 書くもの |
+| --- | --- | --- |
+| 0x40200000 から 32 MiB | loader とそのペイロード。0x41000000 に loader の時刻のページ | loader。Supervisor は時刻を読んで magic を消す |
+| 0x48000000 から 約 148 MiB（0x51466000 まで） | Supervisor（イメージ、`.bss`、noinit） | loader（`.bss` とゼロ区間の消去を含む） |
+| 0x57000000 から 1.5 MiB | `m7_boot.img` | loader。Supervisor は読むだけ |
+| 0x58000000 から 64 MiB | GPU の carveout | GPU ドライバ |
+| 0x007E0000 から 128 KiB（A53 から見た ITCM） | M7 のベクタテーブル | Supervisor |
+| 0x80000000 から 16 MiB | M7 のコードとデータ | Supervisor（ロード時）、以後は M7 |
+| 0x81000000 から 32 KiB | status、control、ring、fault、タイムラインの各ページ | ring とタイムラインの A53 側、control の session は Supervisor。ほかは M7 |
+| 0x82008000 から 4 MiB × 4 | A53 のフレームバッファ | GPU、M7 が安全レイヤを重ねる |
+
+0x57000000 は、loader の領域（0x48000000 から 0x58000000）の中で、Supervisor の末尾（0x51466000）より
+上にある。カーネルは空きページを低いアドレスから配るので、領域の最後の 16 MiB には最後まで届かない。
+イメージを読むのは main() の中の 1 回で、アプリが動く前に終わる。
+
+ペイロード（`platform/fw_imx8mp/scripts/route3-payload.sh`）は yakogl の `tools/am62p-mkboot.py stage2img` の
+version 3 で、Supervisor をゼロの連続で分けた部分、`.bss` までの消去、`m7_boot.img` のセグメントから成る。
+スクリプトは `route3.conf` 無しの Supervisor と `TAKEOVER_AT_BOOT` 無しの M7 を拒否し、`stage2check` で
+読み戻す。2026-11-14 のビルドでは 3,148,288 バイト（deflate）だった。
+
+ブートパーティションのイメージまでは作っていない。残りは、このペイロードを埋め込んで yakogl の loader を
+ビルドし（確認用のビルドで 3,227,740 バイト。yakogl が実機から読んだレイアウトでは U-Boot 本体の枠は
+3,686,288 バイト）、yakogl の `tools/x2-mkflash.py build --base <boot0 のダンプ> --bl33 <loader> --limit 0x3FDE00`
+で実機のブートイメージの U-Boot 本体と差し替えることである。これには実機の boot0 のダンプが要る。
+ペイロードがこの枠に入らなくなった場合の行き先は loader の eMMC ソース（ユーザ領域の raw セクタ）だが、
+i.MX8MP 向けの loader にはその構成（uSDHC のドライバと overlay）がまだ無く、ステージングバッファの既定
+0x50000000 も Supervisor の範囲と重なるので移す必要がある。
+
+最初の実機起動の手順、期待する出力、予測は [imx8mp-route3-first-run.md](imx8mp-route3-first-run.md) にある。
 
 
 ## Zephyr 公式 Rust サポート（2026-09-18、実機確認済み）

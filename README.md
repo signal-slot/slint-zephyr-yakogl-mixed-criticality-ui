@@ -46,7 +46,7 @@ input can be set from a shell.
 | --- | --- |
 | QEMU, native_sim | Package verification, isolation, fault and restart, SD update and platform model tests (`tests/`). No safety layer and no rich UI: QEMU has neither the MCU core nor the GPU. |
 | Verdin AM62P | The R5F safety layer and the GPU-drawn rich UI on one panel, composited by the DSS. Rich UI at the panel rate (about 59.4 fps, no skipped frames, 2026-11-07). A power-on boot straight into the demo exists: a second-stage loader from yakogl in eMMC boot1 loads the Supervisor and the R5F images. Measured 2026-11-08: the safety layer about 3 s after power-on, the rich UI about 1 s later. Known defect: on some power-ons the R5F does not start and the panel stays dark (under investigation). The loader is not on yakogl's main branch yet. |
-| Verdin iMX8M Plus | "Route 3": the M7 blends its safety layer into the frame the A53 renders and flips the panel. Power-on to the first M7 picture latched: 536.6 ms (2026-11-08); the A53 rich UI at 60 fps without frame gaps. The A53 image is yakogl's Slint example, not this repository's Supervisor. |
+| Verdin iMX8M Plus | "Route 3": the M7 blends its safety layer into the frame the A53 renders and flips the panel. Power-on to the first M7 picture latched: 536.6 ms (2026-11-08); the A53 rich UI at 60 fps without frame gaps. The A53 image that ran is yakogl's Slint example. This repository's Supervisor now builds as that A53 image, starts the M7 itself and is packed into the loader's payload; that image has not run on a board. |
 
 ## Try it without hardware (QEMU, native_sim)
 
@@ -237,19 +237,39 @@ model and the same `platform/fw/ui/safety.slint`, and blends in software
 because the LCDIF scans out a single plane. The A53 side is yakogl's
 `examples/slint`, built with `imx8mp_route3.conf`.
 
-The Supervisor is being moved onto this A53. So far it builds for
+The Supervisor is being moved onto this A53. It builds for
 `verdin_imx8mp/mimx8ml8/a53/direct` with the GPU rich UI at 1280x800 on the
 Vivante GC7000 (`supervisor/boards/verdin_imx8mp_mimx8ml8_a53_direct.conf`
 with `richui.conf`), and its platform link is the producer of the frame ring
 (`supervisor/core/link_ring.c`, `link_ring_core.c`): the rich UI renders into
 the A53's four buffers in the M7's carve-out, each frame is published to the
 ring, the vehicle state is read from the M7's page, and the frame loop is
-paced by the sequence number the M7 reports as shown. The producer is tested
-on the host against the M7's own consumer code (`tests/link_ring`). It has
-not run on a board, and it is not a route 3 image yet: the Supervisor does
-not load or start the M7, does not bring the panel up, has no watchdog, and
-there is no boot image for it. Until an M7 of the same memory map is running,
-it drops the frames it renders and says so in `mcui stats` (`docs/build.md`).
+paced by the sequence number the M7 reports as shown.
+
+With `supervisor/route3.conf` the same image is the power-on image of route 3,
+doing what yakogl's example image did for the M7:
+
+- it starts the M7 (`supervisor/core/m7_boot.c`, `m7_boot_core.c`) from an
+  image the second-stage loader placed in DDR beside the Supervisor
+  (`sdk/tools/m7split.py` turns the M7's ELF into it), reads the TCM back,
+  hands the M7 the ring's session and releases the core through TF-A;
+- it brings the panel up from cold with the backlight off
+  (`supervisor/core/panel_imx8mp.c`, through yakogl's display driver) and
+  leaves the first lit picture to the M7;
+- it arms WDOG1 and feeds it (`supervisor/core/wdog_imx.c`);
+- it writes the A53's stamps into the boot timeline page the M7 reads, and
+  prints both cores' stamps once the first frame is on the panel.
+
+A blob that is missing or damaged, a TCM that reads back wrong, an M7 or a
+panel that does not come up: the Supervisor keeps running, says so once, and
+`mcui stats` reports "no M7". `platform/fw_imx8mp/scripts/route3-payload.sh`
+packs the Supervisor and the M7 into the loader's payload. All of this is
+built and tested on the host (`tests/link_ring`, `tests/m7_boot`,
+`sdk/tools/test_m7split.py`); **none of it has run on a board**.
+`docs/imx8mp-route3-first-run.md` (Japanese) is the plan for the first run:
+what to write, what to expect, and how to get back. Not done: restarting the
+A53 under a running M7, the medical scene on this board, and the
+boot-partition image itself, which needs a dump of the board's boot0.
 
 ### Build the M7 firmware
 
@@ -265,13 +285,20 @@ module (in the `west.yml` allow-list). Output:
 
 ### Boot
 
-- **At power-on.** yakogl's direct image carries this M7 ELF
+- **At power-on, yakogl's example image (the one that has run).** yakogl's
+  direct image carries this M7 ELF
   (`-DCONFIG_YAKOGL_BOARD_IMX8MP_ROUTE3_M7_ELF=...`), brings the panel up,
   releases the M7 and publishes every frame to the ring. It is written to eMMC
   boot1 together with a second-stage loader. yakogl's
   `docs/notes/imx8mp-direct-boot.md` has the build, the write, the recovery
   and the boot-partition layout. Building the boot image needs a dump of your
   own board's boot0.
+- **At power-on, the Supervisor (built, not run).** Build the Supervisor with
+  `-DEXTRA_CONF_FILE="route3.conf;richui.conf"`, the M7 firmware as above, and
+  run `platform/fw_imx8mp/scripts/route3-payload.sh <yakogl> <Supervisor
+  build> <M7 build> <out>`. The payload goes into yakogl's loader and that
+  into the boot image the same way as the example's
+  (`docs/imx8mp-route3-first-run.md`).
 - **From Torizon OS.** `platform/fw_imx8mp/scripts/install_route3.sh`
   installs a systemd unit that starts the M7 through remoteproc at every boot
   and lets it adopt the panel Linux has lit (`platform/fw_imx8mp/README.md`,

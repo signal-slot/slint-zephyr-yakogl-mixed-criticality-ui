@@ -14,6 +14,7 @@
 | パッケージ形式・署名 | `include/mcui/pkg.h`, `lib/pkg`, `sdk/tools/pkgtool.py` | 検証はSupervisor |
 | R5F–A53 メッセージ | `include/cluster/ipc.h`, `include/mcui/shm_link.h` | mailbox + 共有メモリ |
 | M7–A53 の frame ring（i.MX 8M Plus） | `include/cluster/frame_ring.h`、A53 側は `supervisor/core/link_ring.c` と `link_ring_core.c`、M7 側は `platform/fw_imx8mp/src/app_frame.c` | 共有メモリのみ（割り込み無し）。A53 側はホスト試験まで、実機未確認 |
+| M7 の起動、パネルの立ち上げ、WDOG1（i.MX 8M Plus、`route3.conf`） | `supervisor/core/m7_boot.c` と `m7_boot_core.c`、`panel_imx8mp.c`、`wdog_imx.c`。M7 のイメージは `sdk/tools/m7split.py` が作り、second-stage loader が DDR に置く | A53 / Zephyr特権。判断はホスト試験（`tests/m7_boot`）まで、実機未確認 |
 
 ## 隔離モデル
 
