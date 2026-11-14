@@ -332,6 +332,39 @@ A53 ターゲット `verdin_imx8mp/mimx8ml8/a53` は yakogl の `driver/` module
 このリポジトリの Supervisor をこのターゲットで実機に載せたことはまだ無い。GPU ドライバは yakogl の `driver/` にある。
 実機の route 3 で A53 が描くリッチ UI は yakogl の `examples/slint`（`imx8mp_route3.conf`）で、このリポジトリは M7 側（`platform/fw_imx8mp`）を持つ（`README.md`）。
 
+### 電源投入起動のターゲットと GPU のリッチ UI（2026-11-14、ビルドのみ）
+
+route 3 の A53 側をこのリポジトリの Supervisor にするための最初の段階として、yakogl のボード変種
+`verdin_imx8mp/mimx8ml8/a53/direct`（TF-A が BL33 として起動するイメージ）向けに、GPU のリッチ UI 付きで
+ビルドできるようにした。
+
+```sh
+west build -p always -b verdin_imx8mp/mimx8ml8/a53/direct -d build/sup_imx8mp supervisor -- \
+    -DZEPHYR_EXTRA_MODULES="$MCUI_EXTRA_MODULES" -DEXTRA_CONF_FILE=richui.conf \
+    -DSLINT_NOSTD_DIR=... -DNOSTD_PATCH_DIR=...
+```
+
+- パネルは Kconfig の選択 `MCUI_PANEL` が決める。`BOARD_VERDIN_IMX8MP` の既定は 1280×800
+  （`CONFIG_CLUSTER_PANEL_1280X800`）で、`UI_W`×`UI_H`、`PLAT_DISPLAY_W/H`、`CONFIG_MCUI_SURFACE_BYTES`
+  の既定（2048000）、リッチ UI のスキャンアウトバッファ、crate が使う `ui/1280x800` がそこから決まる。
+- GPU は Vivante GC7000。ボード設定 `supervisor/boards/verdin_imx8mp_mimx8ml8_a53_direct.conf` が
+  `CONFIG_YAKOGL=y` と `CONFIG_YAKOGL_GPU_VIVANTE=y` を選び、ドライバ `CONFIG_YAKOGL_DRV_GPU_VIVANTE` は
+  ボードの `vivante,gc` ノードで既定 y になる。PowerVR と違いファームウェアのブロブは要らない。
+  `gpu_gl.c` と `rich_ui.c` は AM62P と同じファイル（`CONFIG_MCUI_GPU_GL`）。
+- M7 へのリンクはまだ無い。platform link はスタブ `supervisor/core/link_none.c`（`CONFIG_MCUI_LINK_NONE`）で、
+  heartbeat、アプリ状態、フレームを捨て、スナップショットは全て 0（全センサー無効、シーンはクラスター）を返す。
+  リッチ UI は compositor のタイマー周期で描き、渡したフレームはリンクが捨てて数える
+  （A53 シェルの `mcui stats` の `frames dropped`）。パネルには何も出ない。
+- このボード変種の devicetree は表示チェーンを有効にしているので、yakogl の表示ドライバ
+  （`CONFIG_YAKOGL_DRV_DISPLAY_IMX8MP` など）もリンクされるが、Supervisor は `imx8mp_display_on()` を
+  呼ばない。パネルの立ち上げ、frame ring での M7 への受け渡し、M7 の起動、ウォッチドッグ、
+  ブートイメージは次の段階で、ここには無い。
+- `CONFIG_KERNEL_VM_SIZE` はボード設定で 0x14000000 にしてある（`richui.conf` 付きのイメージは
+  RAM 約 160 MiB、GPU carveout の写像が 64 MiB）。
+- 実機では動かしていない。`CONFIG_SMP=y`（ボードの defconfig、4 コア）と `CONFIG_FPU_SHARING=y`
+  （`richui.conf`）の組み合わせ、ボード層（`CONFIG_YAKOGL_BOARD`）無しでの GC7000 ドライバの初期化は
+  実機で確かめる必要がある。
+
 
 ## Zephyr 公式 Rust サポート（2026-09-18、実機確認済み）
 

@@ -49,7 +49,7 @@ fault 記録後、system workqueue 上の reclaim 処理が次の順序で資源
 
 ## GPU
 
-`gpu_service.c` は「アプリごとの context、投入前のコマンド検証、fault 時の context 破棄」というサービス境界を実装している。バックエンドは CPU の参照実装と、yakogl の PowerVR ドライバと YakoGL がビルドに入っているときの GPU 実装（`gpu_gl.c`）。リッチ UI はアプリではなく Supervisor の中で GPU で描く。詳細は `docs/gpu.md`。
+`gpu_service.c` は「アプリごとの context、投入前のコマンド検証、fault 時の context 破棄」というサービス境界を実装している。バックエンドは CPU の参照実装と、yakogl の GPU ドライバ（AM62P は PowerVR、i.MX8MP は Vivante）と YakoGL がビルドに入っているとき（`CONFIG_MCUI_GPU_GL`）の GPU 実装（`gpu_gl.c`）。`gpu_gl.c` と `rich_ui.c` は EGL と GL ES 2.0 だけを使い、GPU の種類を名指ししない。リッチ UI はアプリではなく Supervisor の中で GPU で描く。詳細は `docs/gpu.md`。
 
 ## SD カード更新
 

@@ -237,6 +237,13 @@ model and the same `platform/fw/ui/safety.slint`, and blends in software
 because the LCDIF scans out a single plane. The A53 side is yakogl's
 `examples/slint`, built with `imx8mp_route3.conf`.
 
+The Supervisor is being moved onto this A53. So far it builds for
+`verdin_imx8mp/mimx8ml8/a53/direct` with the GPU rich UI at 1280x800 on the
+Vivante GC7000 (`supervisor/boards/verdin_imx8mp_mimx8ml8_a53_direct.conf`
+with `richui.conf`); it has no link to the M7 yet and drops the frames it
+renders (`supervisor/core/link_none.c`), and it has not run on a board
+(`docs/build.md`).
+
 ### Build the M7 firmware
 
 ```sh

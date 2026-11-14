@@ -4,7 +4,7 @@
 
 - アプリ向け GPU API: `mcui_gpu_ctx_create / submit / destroy`。コマンドは `struct cluster_gpu_cmd`（clear, fill rect, line, vertical gradient, arc）。
 - GPU Service（`supervisor/core/gpu_service.c`）: アプリごとの context 上限、投入前の全件検証、fault 時の context 破棄。
-- バックエンド: CPU の参照実装がアプリ自身の surface に描く（QEMU と、GPU 無しのビルド）。yakogl の PowerVR ドライバと YakoGL がビルドに入っていると（`CONFIG_YAKOGL_DRV_GPU_PVR`、`CONFIG_YAKOGL`）、同じコマンドを `supervisor/core/gpu_gl.c` が GPU で描く。検証、context の所有、fault 時の破棄は同じ。
+- バックエンド: CPU の参照実装がアプリ自身の surface に描く（QEMU と、GPU 無しのビルド）。yakogl の GPU ドライバと YakoGL がビルドに入っていると（`CONFIG_MCUI_GPU_GL`: `CONFIG_YAKOGL` と、`CONFIG_YAKOGL_DRV_GPU_PVR` か `CONFIG_YAKOGL_DRV_GPU_VIVANTE`）、同じコマンドを `supervisor/core/gpu_gl.c` が GPU で描く。実機で動かしたのは PowerVR（AM62P）だけで、Vivante（i.MX8MP）はビルドまで。検証、context の所有、fault 時の破棄は同じ。
 - リッチ UI: Supervisor（信頼側）の `supervisor/core/rich_ui.c` が Slint の FemtoVG レンダラーを YakoGL の GL ES 2.0 で動かす（`CONFIG_MCUI_RICH_UI_SLINT`、`supervisor/richui.conf`）。FemtoVG は GL ES 2.0 の API 全体を自分のアドレス空間に要るので、非特権アプリの中では動かない。
 - 以下の「机上調査の結果」と「調査項目」は 2026-09-05 時点の記録で、GPU ドライバは今は yakogl が持つ。
 
