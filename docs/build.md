@@ -108,8 +108,8 @@ scripts/run-tests.sh                 # twister: tests/ 配下を qemu_cortex_a53
 | `tests/platform_core` | native_sim, qemu | 燃料モデル、電極外れ、heartbeat 喪失、安全表示 |
 | `tests/supervisor` | qemu_cortex_a53 | 署名拒否、ABI 拒否、非特権実行、不正メモリ、MMIO、スタック溢れ、capability、終了通知、ゼロ除算と入力連動再試行、40 回の crash/reclaim で heap 不変、crash loop 検出 |
 | `tests/sd_update` | qemu_cortex_a53 | SD 起動、書き換えなし交換、署名不正時のフォールバック、trial 中 crash loop の rollback、アプリデータ領域 |
-| `tests/link_ring` | native_sim | Supervisor の frame ring producer（`supervisor/core/link_ring_core.c`）を M7 の consumer（`platform/fw_imx8mp/src/app_frame.c`、`frame_policy.c`）と 1 つのメモリブロック上で動かす。publish と shown、バッファ再利用の規則、双方向の heartbeat 喪失、車両ページからスナップショットへの写像、別のマップや別の ring version の M7、連番の折り返し |
-| `tests/m7_boot` | native_sim | Supervisor による M7 の起動（`supervisor/core/m7_boot_core.c`）を、M7 のメモリ（TCM と DDR）のモデル、`link_ring_core.c`、M7 の consumer と合わせて動かす。イメージはビルド時に `sdk/tools/m7split.py` が書いたもの。配置が ELF のセグメントと一致すること、壊れたイメージの拒否、TCM の読み戻し不一致、リリースまでの順序、M7 が上がる場合、上がらない場合、遅れる場合、パネルが失敗する場合、起動タイムラインのページ |
+| `tests/link_ring` | native_sim | Supervisor の frame ring producer（`supervisor/core/link_ring_core.c`）を M7 の consumer（`platform/fw_imx8mp/src/app_frame.c`、`frame_policy.c`）と 1 つのメモリブロック上で動かす。publish と shown、バッファ再利用の規則、双方向の heartbeat 喪失、車両ページからスナップショットへの写像、別のマップや別の ring version の M7、連番の折り返し、link の準備が終わる前に求められたバッファと渡されたフレーム（保持され、失われない） |
+| `tests/m7_boot` | native_sim | Supervisor による M7 の起動（`supervisor/core/m7_boot_core.c`）を、M7 のメモリ（TCM と DDR）のモデル、`link_ring_core.c`、M7 の consumer と合わせて動かす。イメージはビルド時に `sdk/tools/m7split.py` が書いたもの。配置が ELF のセグメントと一致すること、壊れたイメージの拒否、TCM の読み戻し不一致、リリースまでの順序、M7 が上がる場合、上がらない場合、遅れる場合、パネルが失敗する場合、起動タイムラインのページ、ロード中に rich UI が仕上げたフレーム（保持されて最初の絵になる。パネルがまだなら従来どおり待つ。ロードが拒否されたら数えて捨てる） |
 
 M7 の ELF を Supervisor 用のイメージに変える `sdk/tools/m7split.py` は、twister の外で
 `python3 sdk/tools/test_m7split.py` が確かめる（`M7_ELF=<M7 の zephyr.elf>` を付けると実物も通す）。
@@ -436,6 +436,15 @@ platform/fw_imx8mp/scripts/route3-payload.sh "$YAKOGL_DIR" build/sup_route3 buil
   TCM は 32 ビット単位で書いて読み戻す。ring の session を M7 の control ブロックに入れて heartbeat を 1 回進め、
   TF-A の SiP 呼び出しでコアを放す。放すのはロードの直後で、最初のフレームやパネルを待たない
   （M7 の起動と安全レイヤの最初の描画が、A53 の GPU の立ち上げと並行して進む）。
+  ロード自体も GPU の立ち上げと並行に進む。ロードは link のスレッドの最初の仕事で、
+  `platform_link_init()` は窓のマップと ring の準備だけをして戻る。
+  以前は `platform_link_init()` の中でロードしており（実機で 18 ms、2026-11-15）、rich UI のスレッドが
+  できるのはその後だったので、EGL の初期化（30 ms）がロードを待っていた。
+  ロードが終わるまで ring の状態と窓に触れるのはロードだけ、という規則は link の gate
+  （`link_ring_core.h` の `struct link_ring_gate`）が守る。
+  その間に rich UI が渡したフレームは保持され（最新の 1 枚）、ロード後の最初の周回で publish される。
+  heartbeat は書かず、スナップショットは空で、`shown` は gate が答える。
+  バッファのアドレスは状態ではないので、ロード中でも答える。
 - **パネルの立ち上げ**（`CONFIG_MCUI_PANEL_COLD`、`supervisor/core/panel_imx8mp.c`）。
   yakogl の表示ドライバの `imx8mp_display_on()` を直接呼ぶ。yakogl のボード層（`CONFIG_YAKOGL_BOARD`）は
   使わない。この SoC ではボード層がサンプル用の支援ライブラリ（fatal ハンドラ、SNVS への結果の記録、

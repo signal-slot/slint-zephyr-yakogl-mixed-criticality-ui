@@ -16,10 +16,12 @@
 #include "link_ring_core.h"
 
 /*
- * Load the M7 from the image the loader staged and release it. Once, from
- * platform_link_init(): the ring is set up (it has this boot's session) and
- * the link's thread does not run yet. Whatever happens, the Supervisor goes
- * on; a failure is logged here, once.
+ * Load the M7 from the image the loader staged and release it. Once, on the
+ * link's thread before its first pass: the ring is set up (it has this
+ * boot's session) and the link's gate is closed, so nothing else looks at
+ * `lr` or at the window while this runs (link_ring.c). It may sleep and map
+ * memory; it is not called under the link's lock. Whatever happens, the
+ * Supervisor goes on; a failure is logged here, once.
  */
 void m7_boot_start(struct link_ring *lr);
 

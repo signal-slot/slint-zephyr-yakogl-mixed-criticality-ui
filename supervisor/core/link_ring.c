@@ -64,16 +64,33 @@
  *
  * Starting the M7 and the panel are not this file's. With CONFIG_MCUI_M7_BOOT
  * (route3.conf) m7_boot.c is called from the three seams they have here:
- *   platform_link_init()  after link_ring_core_init(), before the thread:
- *                     the ring has this boot's session, which the M7's
- *                     control block takes before the core is released. The
- *                     link is then STARTING (link_ring_core.h): a frame
- *                     finished before the M7 beats is published, not dropped.
+ *   the thread        first of all, before its first look at the M7: the
+ *                     load and the release (m7_boot_start()). The ring has
+ *                     this boot's session by then (platform_link_init() set
+ *                     it up), which the M7's control block takes before the
+ *                     core is released. The link is then STARTING
+ *                     (link_ring_core.h): a frame finished before the M7
+ *                     beats is published, not dropped.
  *   the thread        after each look at the M7: has it come up, has the
  *                     panel, has either taken too long (the M7 is stopped).
  *   a frame           is held back until the panel runs: the M7 flips to
  *                     the first frame it finds, and a flip reads the LCDIF.
- * Without the option nothing here starts an M7 or looks at a panel. The same
+ * Without the option nothing here starts an M7 or looks at a panel.
+ *
+ * Why the start is on the thread and not in platform_link_init(): the load
+ * is 18 ms (1.5 MB copied into non-cacheable memory and its CRC, 2026-11-15)
+ * and main() creates the rich UI's thread only after platform_link_init()
+ * returns, so EGL's 30 ms began after the load instead of beside it, on
+ * another of the four cores. Now platform_link_init() maps the window, sets
+ * the ring up and returns, and the rule that used to hold because the
+ * thread did not exist yet -- nothing but the start looks at the ring's
+ * state or the window until the start is over -- is held by the gate
+ * (link_ring_core.h, struct link_ring_gate), under the lock: a frame handed
+ * over meanwhile is kept and handed over at the thread's first pass, after
+ * that pass has looked at the M7 and the panel; the heartbeat, the snapshot
+ * and `shown` do not touch the ring. The buffers are addresses and are
+ * given out at any time. Without the option the gate opens in
+ * platform_link_init() and nothing is ever held. The same
  * file writes the A53's stamps of the boot timeline page
  * (<cluster/boot_timeline.h>, inside the window mapped here), from the steps
  * timeline.c takes.
@@ -107,11 +124,19 @@ LOG_MODULE_REGISTER(plat_ring, CONFIG_MCUI_LOG_LEVEL);
  * the poll thread all go through this lock. Nothing under it blocks. */
 static struct k_spinlock lock;
 static struct link_ring L;
+/* Closed while the thread starts the M7: L and the window are the start's
+ * alone (the header comment). Under the lock. */
+static struct link_ring_gate G;
 static bool mapped;             /* the window is mapped and the ring set up */
 static uint32_t unmapped_drops; /* frames handed over without a window */
 
 static struct k_thread poll_thread;
+#if defined(CONFIG_MCUI_M7_BOOT)
+/* The M7's start runs on it: mappings, the blob's header on the stack, the log. */
+static K_THREAD_STACK_DEFINE(poll_stack, 8192);
+#else
 static K_THREAD_STACK_DEFINE(poll_stack, 4096);
+#endif
 
 /* The M7's non-cacheable window: its status and control blocks, the ring and
  * its page. Normal non-cacheable, as the M7's MPU has it and as yakogl's
@@ -135,12 +160,24 @@ static void poll_thread_fn(void *a, void *b, void *c)
 	ARG_UNUSED(a);
 	ARG_UNUSED(b);
 	ARG_UNUSED(c);
+#if defined(CONFIG_MCUI_M7_BOOT)
+	/* The gate is closed: nothing else looks at L or at the window. */
+	m7_boot_start(&L);
+#endif
 	for (;;) {
 		k_spinlock_key_t key = k_spin_lock(&lock);
 		const uint32_t now = k_uptime_get_32();
 		const uint32_t ev = link_ring_core_poll(&L, now);
 #if defined(CONFIG_MCUI_M7_BOOT)
 		const uint32_t boot_ev = m7_boot_poll_locked(now);
+		struct cluster_frame held;
+
+		/* The first pass after the start: this pass has seen where the
+		 * panel stands, which a frame is judged by. The frame the gate
+		 * kept goes out now, like one handed over now. */
+		if (link_ring_gate_open(&G, &held)) {
+			(void)m7_boot_send_frame_locked(&held);
+		}
 #endif
 		const enum link_ring_state state = L.state;
 		const uint32_t shown = L.shown;
@@ -173,7 +210,9 @@ void platform_link_send_heartbeat(uint32_t counter, uint32_t sup_state)
 	if (mapped) {
 		k_spinlock_key_t key = k_spin_lock(&lock);
 
-		link_ring_core_heartbeat(&L);
+		if (G.open) {
+			link_ring_core_heartbeat(&L);
+		}
 		k_spin_unlock(&lock, key);
 	}
 }
@@ -187,14 +226,16 @@ void platform_link_send_frame(const struct cluster_frame *f)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);
 
-	if (mapped) {
+	if (!mapped) {
+		unmapped_drops++;
+	} else if (link_ring_gate_hold(&G, f)) {
+		/* kept until the M7's start is over (the thread's first pass) */
+	} else {
 #if defined(CONFIG_MCUI_M7_BOOT)
 		(void)m7_boot_send_frame_locked(f);
 #else
 		(void)link_ring_core_send_frame(&L, f);
 #endif
-	} else {
-		unmapped_drops++;
 	}
 	k_spin_unlock(&lock, key);
 }
@@ -202,16 +243,18 @@ void platform_link_send_frame(const struct cluster_frame *f)
 uint32_t platform_link_frames_dropped(void)
 {
 #if defined(CONFIG_MCUI_M7_BOOT)
-	return L.stats.dropped + unmapped_drops + m7_boot_panel_drops();
+	return L.stats.dropped + unmapped_drops + G.replaced + m7_boot_panel_drops();
 #else
-	return L.stats.dropped + unmapped_drops;
+	return L.stats.dropped + unmapped_drops + G.replaced;
 #endif
 }
 
 uint32_t platform_link_ring_seq_shown(void)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);
-	const uint32_t shown = mapped ? link_ring_core_seq_shown(&L) : UINT32_MAX;
+	const uint32_t shown = !mapped ? UINT32_MAX
+			       : !G.open ? link_ring_gate_seq_shown(&G)
+					 : link_ring_core_seq_shown(&L);
 
 	k_spin_unlock(&lock, key);
 	return shown;
@@ -228,7 +271,7 @@ void platform_link_get_snapshot(struct cluster_snapshot *out)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);
 
-	if (mapped) {
+	if (mapped && G.open) {
 		link_ring_core_snapshot(&L, out);
 	} else {
 		memset(out, 0, sizeof(*out));
@@ -246,14 +289,21 @@ int platform_link_ecg_read(uint32_t *cursor, struct cluster_ecg_block *out)
 void platform_link_ring_describe(char *buf, size_t len)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);
+	const bool open = mapped && G.open;
+	const bool held = G.held;
 	const struct link_ring_stats s = L.stats;
 	const enum link_ring_state state = L.state;
-	const uint32_t shown = mapped ? link_ring_core_seq_shown(&L) : UINT32_MAX;
-	const uint32_t verdict = mapped ? link_ring_core_m7_verdict(&L) : 0u;
+	const uint32_t shown = open ? link_ring_core_seq_shown(&L) : UINT32_MAX;
+	const uint32_t verdict = open ? link_ring_core_m7_verdict(&L) : 0u;
 
 	k_spin_unlock(&lock, key);
 	if (!mapped) {
 		snprintf(buf, len, "link: frame ring NOT MAPPED, frames dropped=%u", unmapped_drops);
+		return;
+	}
+	if (!open) {
+		snprintf(buf, len, "link: frame ring, the M7's start is under way: %s",
+			 held ? "one frame held for it" : "no frame handed over yet");
 		return;
 	}
 	snprintf(buf, len,
@@ -275,17 +325,22 @@ int platform_link_init(void)
 		return -ENOMEM;
 	}
 	link_ring_core_init(&L, window, (uint32_t)cycles ^ (uint32_t)(cycles >> 32));
-#if defined(CONFIG_MCUI_M7_BOOT)
-	/* Before the thread exists: nothing else looks at L or at the window. */
-	m7_boot_start(&L);
+	link_ring_gate_init(&G);
+#if !defined(CONFIG_MCUI_M7_BOOT)
+	/* Nothing is started here: the ring is everybody's from now. */
+	(void)link_ring_gate_open(&G, NULL);
 #endif
+	/* From here the thread (with CONFIG_MCUI_M7_BOOT: the M7's start, then
+	 * its loop) and the callers meet under the lock, at the gate. */
 	mapped = true;
 	k_thread_create(&poll_thread, poll_stack, K_THREAD_STACK_SIZEOF(poll_stack), poll_thread_fn,
 			NULL, NULL, NULL, CONFIG_MCUI_LINK_RING_PRIORITY, 0, K_NO_WAIT);
 	k_thread_name_set(&poll_thread, "link_ring");
+	/* After the thread has its start: a line on the console is not in the
+	 * M7's way. The session was set by link_ring_core_init() and stays. */
 	LOG_INF("platform link: frame ring at 0x%x, session 0x%08x, %u buffers from 0x%x; %s",
 		M7_RING_ADDR, L.session, (unsigned int)LINK_RING_BUFS, M7_FB_A53_ADDR,
-		IS_ENABLED(CONFIG_MCUI_M7_BOOT) ? link_ring_state_str(L.state)
+		IS_ENABLED(CONFIG_MCUI_M7_BOOT) ? "the M7 is started on the link's thread"
 						: "waiting for an M7 (this image starts none)");
 	return 0;
 }

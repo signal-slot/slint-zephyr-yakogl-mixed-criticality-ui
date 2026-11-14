@@ -28,7 +28,13 @@
  *     blended into and the buffer being scanned;
  *   - ui_vsync() is rich_ui.c's frame loop reduced to its buffer rules: hand
  *     over the frame rendered last, pick a buffer whose frame is below
- *     display_hw_seq_shown() (never the one being rendered), render into it.
+ *     display_hw_seq_shown() (never the one being rendered), render into it;
+ *   - `G` is link_ring.c's gate, and ui_send(), link_seq_shown() and
+ *     link_gate_opens() are that file's use of it: a frame is held while the
+ *     gate is closed, `shown` is the gate's until it opens, and the held
+ *     frame is handed over when it does. The gate is open from setup(), as
+ *     in an image that starts no M7; the tests of the start's order close
+ *     it first.
  *
  * Nothing here runs on a board, and no pixel is drawn.
  */
@@ -51,6 +57,7 @@ static uint32_t window_mem[M7_UNCACHED_SIZE / sizeof(uint32_t)];
 #define PAGE ((volatile struct cluster_m7_page *)AT(M7_PAGE_ADDR))
 
 static struct link_ring L;
+static struct link_ring_gate G;
 static uint32_t now_ms;
 
 /* ------------------------------------------------------------------ the M7 */
@@ -167,13 +174,32 @@ static bool ui_send(int buf, bool alive)
 	if (buf >= 0) {
 		UI.seq_of[buf] = f.seq;
 	}
+	/* link_ring.c, platform_link_send_frame() */
+	if (link_ring_gate_hold(&G, &f)) {
+		return false;
+	}
 	return link_ring_core_send_frame(&L, &f);
+}
+
+/* link_ring.c, platform_link_ring_seq_shown(). */
+static uint32_t link_seq_shown(void)
+{
+	return G.open ? link_ring_core_seq_shown(&L) : link_ring_gate_seq_shown(&G);
+}
+
+/* link_ring.c, the thread's first pass after the start: the held frame, if
+ * any, is handed over. Returns whether one was and was published. */
+static bool link_gate_opens(void)
+{
+	struct cluster_frame f;
+
+	return link_ring_gate_open(&G, &f) && link_ring_core_send_frame(&L, &f);
 }
 
 /* rich_ui.c, pick_buffer(). */
 static int ui_pick(void)
 {
-	const uint32_t shown = link_ring_core_seq_shown(&L);
+	const uint32_t shown = link_seq_shown();
 
 	for (int i = 0; i < UI.nbufs; i++) {
 		if (i == UI.rendering) {
@@ -247,6 +273,8 @@ static void setup(void *unused)
 	M7.scan_pa = M7_OWN_BUFFER;
 	now_ms = 1000u;
 	link_ring_core_init(&L, window_mem, 0x1234u);
+	link_ring_gate_init(&G);
+	(void)link_ring_gate_open(&G, NULL);
 	ui_init();
 }
 
@@ -1022,6 +1050,139 @@ ZTEST(link_ring, test_a_vehicle_state_being_written_keeps_the_last_whole_one)
 	link_ring_core_snapshot(&L, &s);
 	zassert_equal(s.sensors[CLUSTER_SENSOR_SPEED_KMH_X10].value, 9999);
 	zassert_equal(s.gen, 2u);
+}
+
+/* ============================================ before the link is ready */
+
+/*
+ * With CONFIG_MCUI_M7_BOOT the rich UI's thread runs while the link's thread
+ * still loads the M7 (link_ring.c): EGL wants its buffers at once, and the
+ * ring's state is not to be touched yet.
+ */
+ZTEST(link_ring, test_the_buffers_are_given_out_before_the_link_is_ready)
+{
+	const uint32_t produced = RING->produced, alive = RING->a53_alive;
+	uint64_t pa[UI_BUFS];
+
+	link_ring_gate_init(&G); /* closed: the start is under way */
+	zassert_equal(link_ring_core_buffers(M7_FB_W, M7_FB_H, pa, UI_BUFS), UI_BUFS,
+		      "the buffers are addresses: no state, no window");
+	for (int i = 0; i < UI_BUFS; i++) {
+		zassert_equal(pa[i], (uint64_t)M7_FB_A53_ADDR + (uint64_t)i * M7_FB_STRIDE);
+	}
+	zassert_equal(link_seq_shown(), UINT32_MAX, "nothing handed over: every buffer is free");
+	ui_init();
+	zassert_equal(ui_pick(), 0);
+	zassert_equal(RING->produced, produced, "the ring was not written");
+	zassert_equal(RING->a53_alive, alive);
+	zassert_equal(L.stats.published + L.stats.dropped, 0u);
+}
+
+/*
+ * The frame is finished before the M7's start is: held, its buffer not
+ * given out again, and handed over when the gate opens, where it is the
+ * M7's first picture.
+ */
+ZTEST(link_ring, test_a_frame_finished_before_the_link_is_ready_is_held_and_shown)
+{
+	const uint32_t produced = RING->produced;
+
+	link_ring_gate_init(&G);
+	UI.rendering = ui_pick();
+	zassert_equal(UI.rendering, 0);
+	zassert_false(ui_send(0, true), "not published yet");
+	UI.rendering = -1;
+	zassert_true(G.held);
+	zassert_equal(RING->produced, produced, "the ring is the start's: nothing was written");
+	zassert_equal(L.stats.published + L.stats.dropped, 0u, "neither published nor dropped");
+	zassert_equal(link_seq_shown(), 1u, "the held frame's buffer is not free");
+	zassert_equal(ui_pick(), 1, "the next frame is drawn into another one");
+
+	/* the start: the M7 is released, STARTING (m7_boot_core.c) */
+	link_ring_core_m7_released(&L);
+	zassert_true(link_gate_opens(), "the held frame is published at the first pass");
+	zassert_false(G.held);
+	zassert_equal(RING->produced, produced + 1u);
+	zassert_equal(L.stats.published, 1u);
+	zassert_equal(link_seq_shown(), 1u, "still held, now by the ring's rule");
+	zassert_false(link_gate_opens(), "once");
+
+	/* The M7 of this suite has no session from a control block (that is
+	 * tests/m7_boot): it believes the ring once it has seen it beat. */
+	m7_boot();
+	for (int i = 0; i < 4 && M7.latches == 0u; i++) {
+		(void)period(true, true);
+	}
+	zassert_equal(M7.blend_pa, (uint32_t)UI.pa[0], "the M7 takes the frame that was held");
+	zassert_equal(M7.scan_pa, (uint32_t)UI.pa[0], "and it is on the panel");
+	(void)period(true, true);
+	zassert_true(L.stats.vsyncs != 0u, "reported as a vsync");
+	zassert_equal(L.shown, 1u);
+	for (int i = 0; i < 20; i++) { /* and the loop goes on from there */
+		(void)ui_vsync();
+		(void)period(true, true);
+	}
+	zassert_true(UI.drawn >= 18u, "%u frames drawn in 20 periods", UI.drawn);
+	zassert_equal(L.stats.dropped, 0u);
+}
+
+/* More than one frame before the gate opens: the M7 shows only the newest it
+ * finds, so the newest is kept; the older ones' buffers are free again. */
+ZTEST(link_ring, test_of_the_frames_held_the_newest_is_handed_over)
+{
+	link_ring_gate_init(&G);
+	zassert_false(ui_send(0, true));
+	zassert_false(ui_send(1, true));
+	zassert_false(ui_send(2, true));
+	zassert_equal(G.replaced, 2u, "two older frames gave way: counted");
+	zassert_equal(link_seq_shown(), 3u);
+	zassert_equal(ui_pick(), 0, "the buffers of the replaced frames are free");
+	UI.seq_of[0] = 0;
+	UI.seq_of[1] = 0;
+	zassert_equal(ui_pick(), 0);
+
+	link_ring_core_m7_released(&L);
+	zassert_true(link_gate_opens());
+	zassert_equal(L.stats.published, 1u);
+	m7_boot();
+	for (int i = 0; i < 4 && M7.latches == 0u; i++) {
+		(void)period(true, true);
+	}
+	zassert_equal(M7.scan_pa, (uint32_t)UI.pa[2], "the newest frame is the one shown");
+	zassert_equal(M7.blends, 1u, "and the only one the M7 was given");
+	(void)period(true, true);
+	zassert_equal(link_seq_shown(), 3u);
+}
+
+/* The start ended without an M7 (nothing staged, a refusal): the held frame
+ * is dropped like any frame without an M7, counted, and holds no buffer. */
+ZTEST(link_ring, test_a_frame_held_for_a_start_that_fails_is_dropped_and_counted)
+{
+	link_ring_gate_init(&G);
+	zassert_false(ui_send(0, true));
+	zassert_equal(link_seq_shown(), 1u);
+	zassert_false(link_gate_opens(), "NO_M7: handed over and not published");
+	zassert_equal(L.stats.dropped, 1u);
+	zassert_equal(L.stats.published, 0u);
+	zassert_equal(link_seq_shown(), UINT32_MAX, "every buffer is free");
+	zassert_false(ui_send(1, true));
+	zassert_equal(L.stats.dropped, 2u, "the gate is open: frames go to the link");
+}
+
+/* A link that starts nothing opens the gate at once: nothing is ever held. */
+ZTEST(link_ring, test_an_open_gate_holds_nothing)
+{
+	struct cluster_frame f = { .seq = 7u };
+	struct cluster_frame out = { .seq = 99u };
+
+	link_ring_gate_init(&G);
+	zassert_false(link_ring_gate_open(&G, &out), "nothing was held");
+	zassert_equal(out.seq, 99u, "and nothing is given back");
+	zassert_false(link_ring_gate_hold(&G, &f), "open: the frame is the caller's to hand over");
+	zassert_false(G.held);
+	zassert_equal(G.replaced, 0u);
+	zassert_equal(link_ring_gate_seq_shown(&G), UINT32_MAX);
+	zassert_false(link_ring_gate_open(&G, &out));
 }
 
 ZTEST_SUITE(link_ring, NULL, NULL, setup, NULL, NULL);

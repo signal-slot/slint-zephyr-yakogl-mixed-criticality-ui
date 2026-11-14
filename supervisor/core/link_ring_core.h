@@ -209,6 +209,51 @@ void link_ring_core_snapshot(const struct link_ring *lr, struct cluster_snapshot
  */
 int link_ring_core_buffers(uint32_t width, uint32_t height, uint64_t *pa, unsigned int max);
 
+/*
+ * The gate in front of the ring while the link is being set up.
+ *
+ * With CONFIG_MCUI_M7_BOOT the link's own thread loads and releases the M7
+ * (18 ms on the board, 2026-11-15) while the Supervisor's main thread goes
+ * on and starts the rich UI, so that EGL comes up on another core during the
+ * load instead of after it. Until that start is over the ring's state and
+ * the window belong to the starting thread alone: nothing else publishes,
+ * beats or reads. The gate is what every other caller meets in that time:
+ *
+ *   the buffers   are addresses, not state: link_ring_core_buffers() answers
+ *                 before the gate opens (the rich UI asks first thing, for
+ *                 EGL's surfaces)
+ *   a frame       handed over while the gate is closed is held, not
+ *                 dropped: the newest one, since the M7 shows only the
+ *                 newest it finds. When the gate opens it is handed over as
+ *                 if it had come then. Its buffer is not free in the
+ *                 meantime; the buffers of older frames it replaced are
+ *   the snapshot  is empty, the heartbeat is not written (the start beats
+ *                 once itself before it releases the M7)
+ *
+ * No Zephyr and no lock in it: the caller serialises (link_ring.c: under its
+ * spinlock). A link that starts nothing opens the gate at once.
+ */
+struct link_ring_gate {
+	bool open;
+	bool held;                  /* a frame waits for the gate */
+	struct cluster_frame frame; /* the newest handed over while closed */
+	uint32_t replaced;          /* older ones it took the place of: dropped */
+};
+
+/* Closed, nothing held. */
+void link_ring_gate_init(struct link_ring_gate *g);
+/* A frame from the sender. true: the gate is closed and kept it (in place of
+ * an older one it held). false: the gate is open and the frame is the
+ * caller's to hand over. */
+bool link_ring_gate_hold(struct link_ring_gate *g, const struct cluster_frame *f);
+/* Open the gate. true and *f: a frame was held, hand it over now. Once open
+ * it stays open; a second call returns false. */
+bool link_ring_gate_open(struct link_ring_gate *g, struct cluster_frame *f);
+/* display_hw_seq_shown() while the gate is closed, by the rule of
+ * link_ring_core_seq_shown(): UINT32_MAX with nothing held (every buffer is
+ * free), else the held frame's seq (its buffer is not, older ones are). */
+uint32_t link_ring_gate_seq_shown(const struct link_ring_gate *g);
+
 /* For the log and `mcui stats`: one stable name per state. */
 const char *link_ring_state_str(enum link_ring_state s);
 

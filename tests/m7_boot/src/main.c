@@ -23,6 +23,13 @@
  *     release, reads the session from its control block as main.c does,
  *     writes its status block and beats every 10 ms.
  *
+ * The order of the Zephyr half is modelled too (link_ring.c with
+ * CONFIG_MCUI_M7_BOOT): the start runs on the link's thread with the link's
+ * gate closed, the rich UI's frames meet the gate, and the thread's first
+ * pass after the start opens it. `G` is that gate, open from setup() so
+ * that every test which calls start() and then hands frames over is the
+ * state after that first pass; the tests of the order close it.
+ *
  * What this cannot say: whether TF-A releases the core, whether the TCM
  * takes the stores, how long any of it takes. Nothing here ran on a board.
  */
@@ -49,6 +56,7 @@ static uint32_t window_mem[M7_UNCACHED_SIZE / sizeof(uint32_t)];
 #define TLPAGE ((volatile struct cluster_boot_timeline *)AT(CLUSTER_BOOT_TIMELINE_ADDR))
 
 static struct link_ring L;
+static struct link_ring_gate G;
 static struct m7_boot MB;
 static struct m7_boot_tl TL;
 static uint32_t now_ms;
@@ -310,7 +318,8 @@ static struct {
 
 static int ui_pick(void)
 {
-	const uint32_t shown = link_ring_core_seq_shown(&L);
+	/* link_ring.c, platform_link_ring_seq_shown() */
+	const uint32_t shown = G.open ? link_ring_core_seq_shown(&L) : link_ring_gate_seq_shown(&G);
 
 	for (int i = 0; i < (int)LINK_RING_BUFS; i++) {
 		if (UI.seq_of[i] == 0 || UI.seq_of[i] < shown) {
@@ -321,7 +330,8 @@ static int ui_pick(void)
 }
 
 /* Render into a free buffer and hand the frame over, as rich_ui.c does.
- * -1: no buffer was free; 0: handed over and not published; 1: published. */
+ * -1: no buffer was free; 0: handed over and not published; 1: published;
+ * 2: held by the gate (the M7's start is under way). */
 static int ui_frame(void)
 {
 	const int buf = ui_pick();
@@ -336,6 +346,26 @@ static int ui_frame(void)
 	f.pa = UI.pa[buf];
 	f.seq = ++UI.seq;
 	UI.seq_of[buf] = f.seq;
+	/* link_ring.c, platform_link_send_frame() */
+	if (link_ring_gate_hold(&G, &f)) {
+		return 2;
+	}
+	return m7_boot_core_send_frame(&MB, &f) ? 1 : 0;
+}
+
+/* The link's thread's first pass after m7_boot_start() (link_ring.c): the
+ * link's look, the start's (it learns where the panel stands), then the gate
+ * opens and the frame it held is handed over like one that comes now.
+ * -1: nothing was held; 0: handed over and not published; 1: published. */
+static int link_first_pass(void)
+{
+	struct cluster_frame f;
+
+	(void)link_ring_core_poll(&L, now_ms);
+	(void)m7_boot_core_poll(&MB, now_ms);
+	if (!link_ring_gate_open(&G, &f)) {
+		return -1;
+	}
 	return m7_boot_core_send_frame(&MB, &f) ? 1 : 0;
 }
 
@@ -408,6 +438,8 @@ static void setup(void *unused)
 	};
 	now_ms = 500u;
 	link_ring_core_init(&L, window_mem, 0x1234u);
+	link_ring_gate_init(&G);
+	(void)link_ring_gate_open(&G, NULL);
 	zassert_equal(link_ring_core_buffers(M7_FB_W, M7_FB_H, UI.pa, LINK_RING_BUFS),
 		      (int)LINK_RING_BUFS);
 }
@@ -898,6 +930,92 @@ ZTEST(m7_boot, test_no_frame_is_published_before_the_panel_runs)
 	zassert_true(M7.lcdif_touched);
 	zassert_true(MB.first_shown);
 	zassert_equal(HW.stops, 0u);
+}
+
+/* ===================================== the rich UI runs beside the start */
+
+/*
+ * The order since the start moved to the link's thread: the rich UI's thread
+ * exists while the M7 is being loaded. It asks for its buffers and finishes
+ * a frame before the start is over. The frame is held, the start does not
+ * see it (the ring is as the start expects it at the release: no frame),
+ * and the first pass after the start publishes it: the M7's first look
+ * finds it.
+ */
+ZTEST(m7_boot, test_a_frame_finished_during_the_start_is_held_and_is_the_first_picture)
+{
+	uint64_t pa[LINK_RING_BUFS];
+
+	link_ring_gate_init(&G); /* platform_link_init(): the gate is closed */
+	zassert_equal(link_ring_core_buffers(M7_FB_W, M7_FB_H, pa, LINK_RING_BUFS), (int)LINK_RING_BUFS,
+		      "the buffers before the start is over");
+	zassert_mem_equal(pa, UI.pa, sizeof(pa));
+	zassert_equal(ui_frame(), 2, "held");
+	zassert_equal(RING->produced, 0u, "nothing in the ring while the start runs");
+	zassert_equal(L.stats.published + L.stats.dropped + MB.panel_drops, 0u);
+
+	zassert_equal(start(), M7_BOOT_STARTING);
+	zassert_equal(HW.produced_at_release, 0u, "the start released the M7 over an empty ring");
+	zassert_equal(RING->produced, 0u);
+	zassert_true(G.held, "the start does not open the gate: the thread's first pass does");
+	zassert_equal(ui_frame(), 2, "a second frame before that pass takes the first one's place");
+	zassert_equal(G.replaced, 1u);
+
+	zassert_equal(link_first_pass(), 1, "published: STARTING, the panel runs");
+	zassert_equal(RING->produced, 1u);
+	zassert_equal(link_ring_core_seq_shown(&L), 2u, "the newest frame, and its buffer is held");
+	zassert_equal(link_first_pass(), -1, "once");
+	zassert_equal(ui_frame(), 1, "the gate is open: frames go to the ring");
+
+	(void)run(160); /* main() at +120 ms, its first tick at +130 */
+	zassert_true(M7.looked);
+	zassert_equal(M7.first_verdict, APP_FRAME_OK, "the M7's first look finds a frame (verdict %d)",
+		      M7.first_verdict);
+	zassert_equal(M7.first_tick_seq, 2u, "the newest in the ring");
+	zassert_equal(MB.state, M7_BOOT_UP);
+	zassert_true(MB.first_shown);
+	zassert_equal(MB.panel_drops, 0u);
+	zassert_equal(L.stats.dropped, 0u);
+}
+
+/* The same with the panel still coming up at the first pass: the held frame
+ * meets the rule every frame meets then (not published before the panel
+ * runs: the M7 would flip to it), is counted there, and the next one after
+ * the panel is up is the first picture. */
+ZTEST(m7_boot, test_a_frame_held_for_the_start_still_waits_for_the_panel)
+{
+	HW.panel = M7_BOOT_PANEL_PENDING;
+	link_ring_gate_init(&G);
+	zassert_equal(ui_frame(), 2);
+	zassert_equal(start(), M7_BOOT_STARTING);
+	zassert_equal(link_first_pass(), 0, "handed over, held back for the panel");
+	zassert_equal(MB.panel_drops, 1u, "counted with the frames held back for the panel");
+	zassert_equal(RING->produced, 0u);
+	zassert_equal(ui_frame(), 0, "its buffer is free again, and the next frame waits as well");
+
+	HW.panel = M7_BOOT_PANEL_RUNNING;
+	(void)run(2);
+	zassert_equal(ui_frame(), 1);
+	(void)run(200);
+	zassert_true(MB.first_shown);
+	zassert_equal(HW.stops, 0u);
+}
+
+/* The start refuses (nothing staged): the M7 stays in reset, the held frame
+ * is dropped by the link like any frame without an M7, and the rich UI has
+ * every buffer. */
+ZTEST(m7_boot, test_a_frame_held_for_a_start_that_refuses_is_dropped_and_counted)
+{
+	link_ring_gate_init(&G);
+	zassert_equal(ui_frame(), 2);
+	zassert_equal(start_with(NULL, 0), M7_BOOT_HELD);
+	zassert_equal(link_first_pass(), 0);
+	zassert_equal(L.stats.dropped, 1u);
+	zassert_equal(RING->produced, 0u);
+	assert_m7_untouched("a refused start with a frame held");
+	for (unsigned int i = 0; i < 8u; i++) {
+		zassert_equal(ui_frame(), 0, "frame %u: dropped, never out of buffers", i);
+	}
 }
 
 /* ================================================= the M7 does not come up */

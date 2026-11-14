@@ -434,6 +434,43 @@ int link_ring_core_buffers(uint32_t width, uint32_t height, uint64_t *pa, unsign
 	return (int)n;
 }
 
+/* ---- the gate ------------------------------------------------------------- */
+
+void link_ring_gate_init(struct link_ring_gate *g)
+{
+	memset(g, 0, sizeof(*g));
+}
+
+bool link_ring_gate_hold(struct link_ring_gate *g, const struct cluster_frame *f)
+{
+	if (g->open) {
+		return false;
+	}
+	if (g->held) {
+		g->replaced++;
+	}
+	g->frame = *f;
+	g->held = true;
+	return true;
+}
+
+bool link_ring_gate_open(struct link_ring_gate *g, struct cluster_frame *f)
+{
+	const bool had = !g->open && g->held;
+
+	g->open = true;
+	g->held = false;
+	if (had && f != NULL) {
+		*f = g->frame;
+	}
+	return had;
+}
+
+uint32_t link_ring_gate_seq_shown(const struct link_ring_gate *g)
+{
+	return g->held ? g->frame.seq : UINT32_MAX;
+}
+
 const char *link_ring_state_str(enum link_ring_state s)
 {
 	switch (s) {
