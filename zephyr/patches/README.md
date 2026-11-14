@@ -35,7 +35,36 @@ Found 2026-09-15 on the Verdin AM62P with the demo applications of that time
 apps, since removed or rewritten; all failed the same way, single core too;
 `gpu_demo` only by luck). Zephyr af17c0c8.
 
-## The i.MX8M M7 caches (formerly 0002)
+## 0002 arm64 smp: the "Secondary CPU core N is up" line is a kernel log
+
+`arch_cpu_start()` in `arch/arm64/core/smp.c` printed "Secondary CPU core %d
+(MPID:%#llx) is up" with `printk` for every secondary core. On the boards
+the console is polled and synchronous at 115200 Bd, so the three lines of a
+four-core SoC (about 38 characters each) are about 10 ms between the
+kernel's start and `main()`, on the cold-boot path to the first picture:
+on the Verdin iMX8M Plus the Supervisor's stamps were kernel 612621 and
+main 622660 microseconds of the system counter (2026-11-15), and the AM62P
+has the same three lines.
+
+The patch makes the line `LOG_INF` of the kernel's own log module (`os`,
+`CONFIG_KERNEL_LOG_LEVEL`), which `mmu.c` and `fatal.c` in the same
+directory already log through. Of the two ways to lose the line this is the
+one upstream can take: no new Kconfig symbol, a default build with logging
+keeps the line (the default level is INF), and a product that lowers the
+kernel's log level loses it with the other informational lines. The
+failure messages before `k_panic()` stay `printk`. The Supervisor's board
+configurations already set `CONFIG_LOG_DEFAULT_LEVEL=2` (`sbl.conf`,
+`direct.conf`, `route3.conf`), which is the kernel's level too, so the line
+is compiled out there with no change to a conf file; the QEMU build (level
+INF) prints it as `<inf> os: Secondary CPU core 1 (MPID:0x1) is up`.
+
+What a build without `CONFIG_LOG` loses: the line (an upstream review may
+ask for `printk` to remain in that case). Built 2026-11-15 for
+`qemu_cortex_a53`, `verdin_am62p/am62p54/a53` and
+`verdin_imx8mp/mimx8ml8/a53/direct`; not run on a board with it yet. Zephyr
+af17c0c8.
+
+## The i.MX8M M7 caches (an earlier 0002, removed)
 
 An earlier patch here turned on the Cortex-M7's caches in
 `soc/nxp/imx/imx8m/m7/soc.c`; without them a Slint redraw of the safety layer

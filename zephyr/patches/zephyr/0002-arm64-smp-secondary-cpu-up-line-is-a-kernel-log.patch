@@ -1,0 +1,25 @@
+diff --git a/arch/arm64/core/smp.c b/arch/arm64/core/smp.c
+index a4361171c..6cb4fae99 100644
+--- a/arch/arm64/core/smp.c
++++ b/arch/arm64/core/smp.c
+@@ -25,8 +25,11 @@
+ #include <zephyr/platform/hooks.h>
+ #include <zephyr/sys/barrier.h>
+ #include <zephyr/irq.h>
++#include <zephyr/logging/log.h>
+ #include "boot.h"
+ 
++LOG_MODULE_DECLARE(os, CONFIG_KERNEL_LOG_LEVEL);
++
+ #define INV_MPID	UINT64_MAX
+ 
+ #define SGI_SCHED_IPI	0
+@@ -130,7 +133,7 @@ void arch_cpu_start(int cpu_num, k_thread_stack_t *stack, int sz,
+ 
+ 	cpu_map[cpu_num] = cpu_mpid;
+ 
+-	printk("Secondary CPU core %d (MPID:%#llx) is up\n", cpu_num, cpu_mpid);
++	LOG_INF("Secondary CPU core %d (MPID:%#llx) is up", cpu_num, cpu_mpid);
+ }
+ 
+ /* the C entry of secondary cores */

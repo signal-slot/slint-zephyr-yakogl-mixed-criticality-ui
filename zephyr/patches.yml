@@ -14,3 +14,10 @@ patches:
     email: tasuku.suzuki@signal-slot.co.jp
     date: 2026-09-15
     upstreamable: true
+  - path: zephyr/0002-arm64-smp-secondary-cpu-up-line-is-a-kernel-log.patch
+    sha256sum: b301fddb8acd3ece4519f11c2fc09cb5bf99ea201a5ff93b4b64a3a46787a5ff
+    module: zephyr
+    author: Tasuku Suzuki
+    email: tasuku.suzuki@signal-slot.co.jp
+    date: 2026-11-15
+    upstreamable: true
