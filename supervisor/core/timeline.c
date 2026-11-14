@@ -22,6 +22,9 @@
 #if defined(CONFIG_MCUI_M7_BOOT)
 #include "m7_boot.h"
 #endif
+#if defined(CONFIG_MCUI_IMX_WDOG)
+#include "wdog_imx.h"
+#endif
 
 #if defined(CONFIG_YAKOGL_SHADERC_ONLINE)
 uint32_t shc_online_compiler_runs(void);
@@ -47,6 +50,9 @@ static uint32_t us(enum sup_tl point)
 
 void sup_timeline_report(void)
 {
+#if defined(CONFIG_MCUI_IMX_WDOG)
+	wdog_imx_report();
+#endif
 #if defined(CONFIG_MCUI_M7_BOOT)
 	/* The M7 start's own lines: when it has something to say. */
 	m7_boot_report();

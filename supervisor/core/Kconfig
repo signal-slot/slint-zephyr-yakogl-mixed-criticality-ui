@@ -307,6 +307,33 @@ config MCUI_M7_PANEL_WAIT_MS
 
 endif # MCUI_M7_BOOT
 
+config MCUI_IMX_WDOG
+	bool "Arm WDOG1 as the image starts and feed it from a timer (i.MX 8M Plus)"
+	depends on BOARD_VERDIN_IMX8MP && YAKOGL_DRV_DISPLAY_RUST && MMU
+	help
+	  For an image no earlier stage left a watchdog for (route3.conf: no
+	  U-Boot proper, no Linux), as YAKOGL_AM62P_RTI_SELF_ARM is for the
+	  AM62P's loader routes. core/wdog_imx.c arms WDOG1 at PRE_KERNEL_1
+	  for 60 s with WDOG_B on a timeout, through the register logic of
+	  yakogl's drivers library (yd_imx_wdog_arm(), which the image links
+	  for the display chain; hence YAKOGL_DRV_DISPLAY_RUST), and services
+	  it from a 1 s kernel timer. An image that cannot arm it resets the
+	  SoC at once. yakogl's own Zephyr side of the arming is part of its
+	  board layer's sample library and is not used.
+
+config MCUI_IMX_WDOG_SECONDS
+	int "Seconds of uptime WDOG1 is fed for (0: no bound)"
+	depends on MCUI_IMX_WDOG
+	default 0
+	range 0 86400
+	help
+	  After the bound the timer stops feeding and WDOG1 resets the board
+	  within 60 s. The AM62P confs bound their watchdog at 3600 s and the
+	  board boots the showcase again. On this board a warm reset of a
+	  direct image has not been seen to come back (yakogl, 2026-10-22: the
+	  panel stayed dark after the bound until a power cycle), so the
+	  default is to feed for as long as the kernel's timer runs.
+
 config MCUI_PANEL_COLD
 	bool "Bring the panel up from cold and leave it dark for the M7 (Verdin iMX8M Plus)"
 	depends on BOARD_VERDIN_IMX8MP && YAKOGL_DRV_DISPLAY_IMX8MP

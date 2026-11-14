@@ -67,6 +67,14 @@ if(CONFIG_MCUI_M7_BOOT)
     ${CMAKE_CURRENT_LIST_DIR}/m7_boot_core.c
     TARGET_DIRECTORY app APPEND PROPERTY INCLUDE_DIRECTORIES ${MCUI_ROOT}/platform/fw_imx8mp/src)
 endif()
+# The i.MX8MP's WDOG1: armed through yakogl's drivers library (its header is
+# not on the global include path), fed here
+if(CONFIG_MCUI_IMX_WDOG)
+  target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/wdog_imx.c)
+  set_property(SOURCE ${CMAKE_CURRENT_LIST_DIR}/wdog_imx.c
+    TARGET_DIRECTORY app APPEND PROPERTY INCLUDE_DIRECTORIES
+    ${ZEPHYR_YAKOGL_DRIVERS_MODULE_DIR}/rust/include)
+endif()
 target_sources_ifdef(CONFIG_MCUI_R5_BOOT app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/r5_boot.c)
 target_sources_ifdef(CONFIG_MCUI_TEXT_GUARD app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/text_guard.c)
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_BINARY_DIR})
