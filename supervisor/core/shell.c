@@ -170,6 +170,9 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 	platform_link_get_tx_stats(&pf, &kf);
 	shell_print(sh, "link tx: ring pushes failed=%u mailbox kicks failed=%u", pf, kf);
 #endif
+#if defined(CONFIG_MCUI_LINK_NONE)
+	shell_print(sh, "link: none (stub), frames dropped=%u", platform_link_frames_dropped());
+#endif
 	return 0;
 }
 

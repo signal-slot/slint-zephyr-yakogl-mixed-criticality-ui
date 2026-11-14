@@ -1,7 +1,9 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  *
- * GPU Service backend on the PowerVR BXS-4-64 through YakoGL.
+ * GPU Service backend on the GPU through YakoGL (CONFIG_MCUI_GPU_GL): EGL
+ * and OpenGL ES 2.0 only, so the same file serves the PowerVR BXS-4-64 (AM62P,
+ * where it has run) and the Vivante GC7000 (i.MX8MP, built only so far).
  *
  * Each app slot gets an EGL window surface over its own RGB565 surface
  * (the pages the app draws into; identity-mapped kernel memory, so the

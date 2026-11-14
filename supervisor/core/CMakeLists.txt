@@ -17,10 +17,11 @@ target_sources(app PRIVATE
   ${CMAKE_CURRENT_LIST_DIR}/timeline.c
 )
 target_sources_ifdef(CONFIG_MCUI_SHELL app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/shell.c)
-# GPU service on the real GPU when the yakogl modules are in the build: the
-# PowerVR driver (yakogl's driver/ module, CONFIG_YAKOGL_DRV_GPU_PVR) and
-# YakoGL (the yakogl root module, CONFIG_YAKOGL)
-if(CONFIG_YAKOGL_DRV_GPU_PVR AND CONFIG_YAKOGL)
+# GPU service on the real GPU when the yakogl modules are in the build
+# (CONFIG_MCUI_GPU_GL): YakoGL (the yakogl root module, CONFIG_YAKOGL) and a
+# GPU driver of yakogl's driver/ module, the PowerVR's or the Vivante's.
+# gpu_gl.c is EGL and GL ES 2.0 and is the same file for both.
+if(CONFIG_MCUI_GPU_GL)
   target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/gpu_gl.c)
   target_compile_definitions(app PRIVATE MCUI_GPU_GL=1)
 endif()
@@ -33,6 +34,7 @@ if(CONFIG_MCUI_RICH_UI_SLINT)
 endif()
 target_sources_ifdef(CONFIG_MCUI_LINK_SIM app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/link_sim.c)
 target_sources_ifdef(CONFIG_MCUI_LINK_IPM app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/link_ipm.c)
+target_sources_ifdef(CONFIG_MCUI_LINK_NONE app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/link_none.c)
 target_sources_ifdef(CONFIG_MCUI_R5_BOOT app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/r5_boot.c)
 target_sources_ifdef(CONFIG_MCUI_TEXT_GUARD app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/text_guard.c)
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_BINARY_DIR})

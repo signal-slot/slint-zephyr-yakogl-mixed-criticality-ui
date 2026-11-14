@@ -164,13 +164,16 @@ void sup_timeline_mark(enum sup_tl point);
 /* Print the stamps once the first frame is shown; called from main()'s loop. */
 void sup_timeline_report(void);
 
-/* ---- platform link (link_sim.c / link_ipm.c) ---- */
+/* ---- platform link (link_sim.c / link_ipm.c / link_none.c) ---- */
 int platform_link_init(void);
 void platform_link_send_heartbeat(uint32_t counter, uint32_t sup_state);
 void platform_link_send_app_status(const struct cluster_app_status *st);
-/* Hand a finished frame to the platform side (no-op in the simulation). */
+/* Hand a finished frame to the platform side (no-op in the simulation; dropped
+ * and counted by the stub, link_none.c). */
 void platform_link_send_frame(const struct cluster_frame *f);
-/* seq of the A53 frame the R5F last reported on screen (compositor bookkeeping) */
+/* A frame with a seq below this one is off the screen and its buffer may be
+ * drawn into again: the seq the R5F last reported on screen (link_ipm.c), or
+ * UINT32_MAX where nothing takes the frames (link_none.c). display.c. */
 uint32_t display_hw_seq_shown(void);
 /* Rich UI: the Slint cluster and medical monitor drawn by the GPU in the Supervisor
  * (core/rich_ui.c, the crate supervisor/rich_ui) */
@@ -196,6 +199,8 @@ void display_push_touch(int type, int x, int y);
 void display_vsync_notify(uint32_t app_seq_shown);
 /* hardware link transmit diagnostics (link_ipm.c) */
 void platform_link_get_tx_stats(uint32_t *pushes_failed, uint32_t *kicks_failed);
+/* frames handed over and dropped because nothing takes them (link_none.c) */
+uint32_t platform_link_frames_dropped(void);
 struct display_stats {
 	uint32_t composited_frames;
 	uint32_t app_frames_used;
@@ -214,7 +219,7 @@ uint32_t display_output_checksum_region(int x, int y, int w, int h);
 void display_set_focus(struct app_slot *s);
 struct app_slot *display_get_focus(void);
 
-/* ---- gpu_gl.c: the GPU service on the PowerVR GPU through YakoGL ---- */
+/* ---- gpu_gl.c: the GPU service on the GPU through YakoGL (CONFIG_MCUI_GPU_GL) ---- */
 int gpu_gl_exec(struct app_slot *s, const struct cluster_gpu_cmd *cmds, uint32_t n);
 void gpu_gl_slot_reset(struct app_slot *s);
 

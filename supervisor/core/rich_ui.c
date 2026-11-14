@@ -3,7 +3,9 @@
  *
  * Rich UI: the Slint meter cluster and medical monitor drawn by the GPU
  * inside the Supervisor (the program is supervisor/rich_ui, this
- * repository's crate; yakogl provides the GL: its PowerVR driver and YakoGL).
+ * repository's crate; yakogl provides the GL: YakoGL and its driver for the
+ * board's GPU, the PowerVR on the AM62P, the Vivante on the i.MX8MP. This file
+ * is EGL and GL ES 2.0 and names neither).
  *
  * Slint's FemtoVG renderer needs the whole OpenGL ES 2.0 API in its own
  * address space, so it cannot live behind the app sandbox (which exposes a
@@ -34,6 +36,13 @@
  * renders frame N (eglSwapBuffers returns once the previous kick completed),
  * so the buffer handed over each vsync is the one that finished, not the one
  * just submitted.
+ *
+ * "The R5F" above is whoever is behind the platform link (platform_link_*,
+ * supervisor.h): the hand-over, the vsync pacing and the snapshot all go
+ * through it. With the stub link (link_none.c, the i.MX8MP until its frame
+ * ring exists) there is no consumer: every frame is rendered, handed to the
+ * link and dropped there, the loop is paced by the compositor's timer, and
+ * the snapshot is empty (the cluster at rest with every value invalid).
  */
 #include "supervisor.h"
 #include <zephyr/kernel.h>
@@ -45,7 +54,6 @@
 #include <string.h>
 #include <cluster/frame_ring.h>
 #include <cluster/ui_layout.h>
-#include <mcui/am62p_dss.h>
 #include <rich_ui_slint.h>
 
 LOG_MODULE_REGISTER(rich_ui, CONFIG_MCUI_LOG_LEVEL);
@@ -61,8 +69,8 @@ LOG_MODULE_REGISTER(rich_ui, CONFIG_MCUI_LOG_LEVEL);
 #define UI_BUFS 4
 #define UI_STRIDE (UI_W * 4)
 
-/* Scan-out buffers: identity-mapped kernel memory (the address handed to the
- * R5F is physical), written by the GPU only. */
+/* Scan-out buffers: identity-mapped kernel memory (the address given to EGL
+ * and handed over the link is physical), written by the GPU only. */
 static uint8_t s_fb[UI_BUFS][UI_W * UI_H * 4] __noinit __aligned(4096);
 BUILD_ASSERT(CONFIG_KERNEL_VM_BASE == CONFIG_SRAM_BASE_ADDRESS,
 	     "frame hand-over assumes an identity-mapped kernel");
@@ -461,7 +469,7 @@ static void send_frame(int buf, bool alive)
 	struct cluster_frame f = {
 		.pa = buf >= 0 ? (uintptr_t)s_fb[buf] : 0,
 		.width = UI_W, .height = UI_H, .stride_bytes = UI_STRIDE,
-		.format = AM62P_DSS_FMT_XRGB8888, .seq = ++R.seq, .app_alive = alive,
+		.format = CLUSTER_FRAME_FMT_XRGB8888, .seq = ++R.seq, .app_alive = alive,
 	};
 
 	if (buf >= 0) {
@@ -635,8 +643,9 @@ static void ui_thread_fn(void *a, void *b, void *c)
 		rc = rich_ui_slint_render(get_proc, UI_W, UI_H,
 					  RICH_UI_FIRST_CLOCK_MS + (uint32_t)(k_uptime_get() - R.t0_ms));
 #if defined(CONFIG_YAKOGL_PVR_POOL_OWNERS)
-		/* Measurement: the render pool's live memory by owner, at
-		 * frame 30 and every 600 frames after. */
+		/* Measurement, PowerVR builds only (the option is yakogl's and
+		 * exists for that GPU alone): the render pool's live memory by
+		 * owner, at frame 30 and every 600 frames after. */
 		if (R.frame % 600u == 30u) {
 			extern void osal_zephyr_diag_print(void);
 

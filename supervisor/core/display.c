@@ -122,6 +122,10 @@ uint32_t display_hw_seq_shown(void)
 {
 #if defined(CONFIG_MCUI_LINK_IPM)
 	return hw_seq_shown;
+#elif defined(CONFIG_MCUI_LINK_NONE)
+	/* The stub link drops every frame: none is ever on a screen, so every
+	 * seq handed over counts as gone and its buffer is free again. */
+	return UINT32_MAX;
 #else
 	return 0;
 #endif
@@ -229,7 +233,7 @@ static bool composite(void)
 	sys_cache_data_flush_range(out_fb, sizeof(uint16_t) * FB_PIXELS);
 	struct cluster_frame f = {
 		.pa = (uintptr_t)out_fb, .width = PLAT_DISPLAY_W, .height = PLAT_DISPLAY_H,
-		.stride_bytes = PLAT_DISPLAY_W * 2, .format = 0x3 /* RGB565 */, .seq = ++hw_seq,
+		.stride_bytes = PLAT_DISPLAY_W * 2, .format = CLUSTER_FRAME_FMT_RGB565, .seq = ++hw_seq,
 		.app_alive = app != NULL,
 	};
 

@@ -5,8 +5,8 @@
  *
  * The command set (MCUI_GPU_OP_*) is the interface the app sees.  This
  * file contains the reference backend that executes it on the CPU into the
- * app's own surface. With the PowerVR driver and YakoGL in the build
- * (MCUI_GPU_GL, gpu_gl.c) the same commands are drawn by the GPU instead,
+ * app's own surface. With a GPU driver and YakoGL in the build
+ * (CONFIG_MCUI_GPU_GL, gpu_gl.c) the same commands are drawn by the GPU instead,
  * with the same validation, context ownership and destroy-on-fault
  * semantics.
  */

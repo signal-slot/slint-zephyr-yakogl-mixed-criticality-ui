@@ -9,11 +9,19 @@
 
 #include "supervisor.h"
 #include <mcui/shm_link.h>
+#include <mcui/am62p_dss.h>
 #include <zephyr/drivers/ipm.h>
 #include <zephyr/logging/log.h>
 #include <string.h>
 
 LOG_MODULE_REGISTER(plat_link, CONFIG_MCUI_LOG_LEVEL);
+
+/* The R5F on the other end of this link programs cluster_frame.format into
+ * the AM62P DSS unchanged: the codes the senders use must be the DSS's. */
+BUILD_ASSERT(CLUSTER_FRAME_FMT_RGB565 == AM62P_DSS_FMT_RGB565 &&
+	     CLUSTER_FRAME_FMT_ARGB8888 == AM62P_DSS_FMT_ARGB8888 &&
+	     CLUSTER_FRAME_FMT_XRGB8888 == AM62P_DSS_FMT_XRGB8888,
+	     "frame format codes are not the AM62P DSS's");
 
 #define SHM_BASE DT_REG_ADDR(DT_CHOSEN(zephyr_ipc_shm))
 #define SHM_SIZE DT_REG_SIZE(DT_CHOSEN(zephyr_ipc_shm))

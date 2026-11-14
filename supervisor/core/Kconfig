@@ -41,9 +41,19 @@ config MCUI_PANEL_NAME
 	  The panel as the directory name of its generated Slint layout
 	  (ui/<panel>/cluster-layout.slint, scripts/gen_layout_slint.py).
 
+config MCUI_GPU_GL
+	def_bool YAKOGL && (YAKOGL_DRV_GPU_PVR || YAKOGL_DRV_GPU_VIVANTE)
+	help
+	  The GPU is in the build: YakoGL (the yakogl root module) and one of
+	  the GPU drivers of yakogl's driver/ module, the PowerVR BXS-4-64's
+	  (AM62P) or the Vivante GC7000's (i.MX8MP). The GPU service's GL
+	  backend (core/gpu_gl.c) and the rich UI (core/rich_ui.c) are EGL and
+	  OpenGL ES 2.0 and name no GPU; which one draws is yakogl's choice
+	  YAKOGL_GPU and the board's devicetree.
+
 config MCUI_RICH_UI_SLINT
 	bool "Rich UI: the Slint cluster and medical monitor drawn by the GPU inside the Supervisor"
-	depends on YAKOGL && YAKOGL_DRV_GPU_PVR && MCUI_LINK_IPM
+	depends on MCUI_GPU_GL && (MCUI_LINK_IPM || MCUI_LINK_NONE)
 	help
 	  Slint's FemtoVG renderer needs the whole OpenGL ES 2.0 API in its own
 	  address space, so it runs trusted, in the Supervisor (core/rich_ui.c),
@@ -55,9 +65,11 @@ config MCUI_RICH_UI_SLINT
 	  rich UI is shown, otherwise the frames are sent with app_alive = 0 and
 	  the R5F paints its opaque background. The R5F-owned elements are not
 	  drawn (the UI's standalone property is off). Needs yakogl's two Zephyr
-	  modules (driver/ for the PowerVR driver, CONFIG_YAKOGL_DRV_GPU_PVR, and
-	  the root for YakoGL); build with -DSLINT_NOSTD_DIR and
-	  -DNOSTD_PATCH_DIR (see core/rich_ui.cmake).
+	  modules (driver/ for the GPU driver and the root for YakoGL,
+	  MCUI_GPU_GL); build with -DSLINT_NOSTD_DIR and -DNOSTD_PATCH_DIR (see
+	  core/rich_ui.cmake). The frames go out through the platform link:
+	  to the R5F with MCUI_LINK_IPM; with MCUI_LINK_NONE they are rendered
+	  and dropped.
 
 if MCUI_RICH_UI_SLINT
 
@@ -168,6 +180,17 @@ config MCUI_LINK_IPM
 	bool "Mailbox + shared memory to the R5F (hardware)"
 	depends on IPM
 
+config MCUI_LINK_NONE
+	bool "No platform firmware connected (stub: nothing sent, nothing received)"
+	help
+	  For a target whose link to the MCU core is not written yet (the
+	  Verdin iMX8M Plus: the frame ring to the M7). core/link_none.c
+	  discards heartbeats, application status and frames, and its
+	  snapshot is all zeroes (every sensor invalid, the cluster scene, no
+	  ECG). The Supervisor, the applications and the rich UI run; nothing
+	  reaches a panel through this link and no safety layer exists. Not a
+	  simulation: MCUI_LINK_SIM is the one that runs the platform core.
+
 endchoice
 
 config MCUI_SD_STORE
@@ -199,7 +222,7 @@ config MCUI_GPU_WORKER_STACK_SIZE
 	default 32768
 	help
 	  GPU frames run on one worker thread (supervisor/core/gpu_service.c)
-	  instead of the app thread's privileged stack; the PowerVR driver and
+	  instead of the app thread's privileged stack; the GPU driver and
 	  YakoGL need more than CONFIG_PRIVILEGED_STACK_SIZE.
 
 config MCUI_GPU_WORKER_PRIORITY
