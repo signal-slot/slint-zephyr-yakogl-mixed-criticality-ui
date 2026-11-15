@@ -79,6 +79,8 @@ VARIANTS=(
 	"own:"
 	"stamps:SPL_YK_STAMPS"
 	"fast:SPL_YK_STAMPS SPL_YK_DIRECT_LOAD SPL_YK_QUIET SPL_YK_NO_CAAM SPL_YK_FIT_PAGE_SCAN"
+	"direct:SPL_YK_STAMPS SPL_YK_DIRECT_LOAD"
+	"lean:SPL_YK_STAMPS SPL_YK_QUIET SPL_YK_NO_CAAM SPL_YK_FIT_PAGE_SCAN"
 	"fast-f1:SPL_YK_STAMPS SPL_YK_DIRECT_LOAD SPL_YK_QUIET SPL_YK_NO_CAAM SPL_YK_FIT_PAGE_SCAN SPL_YK_SINGLE_RANK_FIRST"
 )
 
@@ -219,6 +221,9 @@ if [ -n "$BASE" ]; then
 	one own
 	one stamps
 	one fast --mark --bl31 "$OUT/bl31-quiet/bl31.bin"
+	# the fast variant's switches apart, to tell which one a failing run is about
+	one direct --mark
+	one lean --bl31 "$OUT/bl31-quiet/bl31.bin"
 	one fast-f1 --mark --bl31 "$OUT/bl31-quiet/bl31.bin"
 	(cd "$IMG" && sha256sum "$stem"-spl-*.bin > SHA256SUMS)
 	{
