@@ -78,10 +78,10 @@ index 3c759ecc..9fc4b914 100644
  	/*
 diff --git a/arch/arm/mach-imx/imx8m/yk_spl.c b/arch/arm/mach-imx/imx8m/yk_spl.c
 new file mode 100644
-index 00000000..9b84818c
+index 00000000..9637bd35
 --- /dev/null
 +++ b/arch/arm/mach-imx/imx8m/yk_spl.c
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,219 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * The showcase's boot-time measurement in the Verdin iMX8M Plus SPL: the
@@ -117,7 +117,8 @@ index 00000000..9b84818c
 +		 (IS_ENABLED(CONFIG_SPL_YK_NO_CAAM) ? YK_SPL_F_NO_CAAM : 0) |
 +		 (IS_ENABLED(CONFIG_SPL_YK_FIT_PAGE_SCAN) ? YK_SPL_F_FIT_PAGE_SCAN : 0) |
 +		 (IS_ENABLED(CONFIG_SPL_YK_SINGLE_RANK_FIRST) ?
-+		  YK_SPL_F_SINGLE_RANK_FIRST : 0),
++		  YK_SPL_F_SINGLE_RANK_FIRST : 0) |
++		 (IS_ENABLED(CONFIG_SPL_YK_ENTRY_MARK) ? YK_SPL_F_ENTRY_MARK : 0),
 +};
 +
 +static u32 yk_counter_probed __section(".data");
@@ -198,6 +199,65 @@ index 00000000..9b84818c
 +
 +#endif /* SPL_YK_STAMPS */
 +
++#if IS_ENABLED(CONFIG_SPL_YK_ENTRY_MARK)
++
++/*
++ * The console UART (UART3 on the Verdin) written without its driver: what
++ * serial_mxc.c's _mxc_serial_init() and _mxc_serial_setbrg() write, for
++ * 115200 Bd from the 24 MHz root board_early_init_f() selected
++ * (init_uart_clk()). Every wait is bounded: this must not be what stops a
++ * boot. The driver sets the UART up again at the banner.
++ */
++#define YK_UART		UART3_BASE_ADDR
++#define YK_UTXD		0x40
++#define YK_UCR1		0x80
++#define YK_UCR2		0x84
++#define YK_UCR3		0x88
++#define YK_UCR4		0x8c
++#define YK_UFCR		0x90
++#define YK_UESC		0x9c
++#define YK_UTIM		0xa0
++#define YK_UBIR		0xa4
++#define YK_UBMR		0xa8
++#define YK_UTS		0xb4
++#define YK_UTS_TXFULL	(1U << 4)
++#define YK_UTS_TXEMPTY	(1U << 6)
++#define YK_WAIT		200000U
++
++void yk_spl_entry_mark(void)
++{
++	static const char mark[] = "\r\n[yk spl]\r\n";
++	const ulong u = YK_UART;
++	u32 n;
++
++	writel(0, u + YK_UCR1);
++	writel(0, u + YK_UCR2);
++	for (n = 0; n < YK_WAIT && !(readl(u + YK_UCR2) & 1U); n++)
++		;
++	writel(0x704 | (1U << 7), u + YK_UCR3);		/* ADNIMP */
++	writel(0x8000, u + YK_UCR4);
++	writel(0x2b, u + YK_UESC);
++	writel(0, u + YK_UTIM);
++	writel(0, u + YK_UTS);
++	writel((4U << 7) | (2U << 10) | 1U, u + YK_UFCR);	/* RFDIV /2, TXTL 2, RXTL 1 */
++	writel(0xf, u + YK_UBIR);
++	writel(24000000U / (2U * 115200U), u + YK_UBMR);
++	/* WS, IRTS, RXEN, TXEN, SRST */
++	writel((1U << 5) | (1U << 14) | (1U << 1) | (1U << 2) | 1U, u + YK_UCR2);
++	writel(readl(u + YK_UCR3) | (1U << 2), u + YK_UCR3);	/* RXDMUXSEL */
++	writel(1U, u + YK_UCR1);				/* UARTEN */
++
++	for (const char *c = mark; *c; c++) {
++		for (n = 0; n < YK_WAIT && (readl(u + YK_UTS) & YK_UTS_TXFULL); n++)
++			;
++		writel(*c, u + YK_UTXD);
++	}
++	for (n = 0; n < YK_WAIT && !(readl(u + YK_UTS) & YK_UTS_TXEMPTY); n++)
++		;
++}
++
++#endif /* SPL_YK_ENTRY_MARK */
++
 +#if IS_ENABLED(CONFIG_SPL_YK_QUIET)
 +
 +#define YK_RING	1024U
@@ -242,7 +302,7 @@ index 00000000..9b84818c
 +
 +#endif /* SPL_YK_QUIET */
 diff --git a/arch/arm/mach-imx/spl_imx_romapi.c b/arch/arm/mach-imx/spl_imx_romapi.c
-index b9ff9bb8..53f161ec 100644
+index b9ff9bb8..70aa1481 100644
 --- a/arch/arm/mach-imx/spl_imx_romapi.c
 +++ b/arch/arm/mach-imx/spl_imx_romapi.c
 @@ -4,10 +4,13 @@
@@ -259,7 +319,7 @@ index b9ff9bb8..53f161ec 100644
  #include <asm/global_data.h>
  #include <linux/libfdt.h>
  #include <spl.h>
-@@ -130,8 +133,152 @@ struct stream_state {
+@@ -130,8 +133,163 @@ struct stream_state {
  	u8 *base;
  	u8 *end;
  	u32 pagesize;
@@ -331,12 +391,20 @@ index b9ff9bb8..53f161ec 100644
 + *
 + * The stream cannot be read twice, so what decides between this and the
 + * copying path is decided before the payload is consumed: the stream up to
-+ * the payload and the payload's first page go to the stream buffer as
-+ * always; if that page starts with "yk,head", the page is copied and the
-+ * rest is downloaded behind it at the load address. The ROM delivers whole
-+ * pages, so up to a page less one byte of what follows the payload in the
-+ * stream arrives behind it; that is copied to its place in the stream
-+ * buffer, where the next image's read expects it.
++ * the payload and the payload's head go to the stream buffer as always; if
++ * the head starts with "yk,head", it is copied and the rest is downloaded
++ * behind it at the load address. The ROM delivers whole pages, so up to a
++ * page less one byte of what follows the payload in the stream arrives
++ * behind it; that is copied to its place in the stream buffer, where the
++ * next image's read expects it.
++ *
++ * The head is 1 KiB, or one page where a page is larger: the size the
++ * stream loader above downloads at least (its pg). It is not one page:
++ * over USB the ROM reports a page size of 1, and a one-byte head would
++ * compare fifteen bytes that were never downloaded and hand the ROM odd
++ * destinations (the stream buffer's end, or the load address plus one),
++ * which the copying loader never does. With a 1 KiB head every destination
++ * is as aligned as the load address and the payload's place in the stream.
 + *
 + * Return: 1 loaded, 0 not taken (the caller copies), -1 ROM failure
 + */
@@ -344,6 +412,7 @@ index b9ff9bb8..53f161ec 100644
 +			  u8 *buf)
 +{
 +	const u32 pg = ss->pagesize;
++	const u32 hd = pg ? roundup(1024, pg) : 0;	/* the head */
 +	u32 gap, rest, over;
 +
 +	if (!ss->direct_src || src != ss->direct_src ||
@@ -351,39 +420,41 @@ index b9ff9bb8..53f161ec 100644
 +		return 0;
 +	ss->direct_src = NULL;		/* one image, one try */
 +
-+	if (src < ss->end || !pg || (src - ss->end) % pg || count <= 2 * pg ||
++	if (src < ss->end || !pg || (src - ss->end) % pg || count <= 2 * hd ||
 +	    /* the destination and the stream buffer must not meet */
-+	    (buf < src + count + pg && buf + count + pg > ss->base)) {
++	    (buf < src + count + hd && buf + count + hd > ss->base)) {
 +		yk_spl_stamp(YK_SPL_DIRECT, 3);
 +		return 0;
 +	}
 +
 +	gap = src - ss->end;
-+	yk_spl_stamp(YK_SPL_ROM_DL_BEGIN, gap + pg);
-+	if (rom_api_download_image(ss->end, 0, gap + pg) != ROM_API_OKAY) {
-+		printf("Failure download %d\n", gap + pg);
++	yk_spl_stamp(YK_SPL_ROM_DL_BEGIN, gap + hd);
++	if (rom_api_download_image(ss->end, 0, gap + hd) != ROM_API_OKAY) {
++		printf("Failure download %d\n", gap + hd);
 +		return -1;
 +	}
 +	yk_spl_stamp(YK_SPL_ROM_DL_END, 0);
-+	ss->end += gap + pg;
++	ss->end += gap + hd;
 +
 +	if (memcmp(src, ss->direct_head, YK_MARK)) {
 +		/* Not the payload the FIT describes: load as before. */
 +		yk_spl_stamp(YK_SPL_DIRECT, 2);
 +		return 0;
 +	}
-+	memcpy(buf, src, pg);
++	memcpy(buf, src, hd);
 +
-+	rest = roundup(count - pg, pg);
++	rest = roundup(count - hd, pg);
++	printf("direct load: page %u, 0x%x bytes to 0x%lx\n", pg, rest,
++	       (ulong)(buf + hd));
 +	yk_spl_stamp(YK_SPL_ROM_DL_BEGIN, rest);
-+	if (rom_api_download_image(buf + pg, 0, rest) != ROM_API_OKAY) {
++	if (rom_api_download_image(buf + hd, 0, rest) != ROM_API_OKAY) {
 +		printf("Failure download %d\n", rest);
 +		return -1;
 +	}
 +	yk_spl_stamp(YK_SPL_ROM_DL_END, 0);
 +	ss->end += rest;
 +
-+	over = pg + rest - count;
++	over = hd + rest - count;
 +	if (over)
 +		memcpy(src + count, buf + count, over);
 +
@@ -412,7 +483,7 @@ index b9ff9bb8..53f161ec 100644
  static ulong spl_romapi_read_stream(struct spl_load_info *load, ulong sector,
  			       ulong count, void *buf)
  {
-@@ -140,6 +287,16 @@ static ulong spl_romapi_read_stream(struct spl_load_info *load, ulong sector,
+@@ -140,6 +298,16 @@ static ulong spl_romapi_read_stream(struct spl_load_info *load, ulong sector,
  	u32 bytes;
  	int ret;
  
@@ -429,7 +500,7 @@ index b9ff9bb8..53f161ec 100644
  	if (end > ss->end) {
  		bytes = end - ss->end;
  		bytes += ss->pagesize - 1;
-@@ -147,17 +304,20 @@ static ulong spl_romapi_read_stream(struct spl_load_info *load, ulong sector,
+@@ -147,17 +315,20 @@ static ulong spl_romapi_read_stream(struct spl_load_info *load, ulong sector,
  		bytes *= ss->pagesize;
  
  		debug("downloading another 0x%x bytes\n", bytes);
@@ -450,7 +521,7 @@ index b9ff9bb8..53f161ec 100644
  	return count;
  }
  
-@@ -177,17 +337,29 @@ static ulong spl_ram_load_read(struct spl_load_info *load, ulong sector,
+@@ -177,17 +348,29 @@ static ulong spl_ram_load_read(struct spl_load_info *load, ulong sector,
  	return count;
  }
  
@@ -482,7 +553,7 @@ index b9ff9bb8..53f161ec 100644
  static u8 *search_container_header(u8 *p, int size)
  {
  	int i = 0;
-@@ -252,6 +424,15 @@ static int img_total_size(void *img_hdr)
+@@ -252,6 +435,15 @@ static int img_total_size(void *img_hdr)
  	return 0;
  }
  
@@ -498,7 +569,7 @@ index b9ff9bb8..53f161ec 100644
  static int spl_romapi_load_image_stream(struct spl_image_info *spl_image,
  					struct spl_boot_device *bootdev)
  {
-@@ -288,11 +469,20 @@ static int spl_romapi_load_image_stream(struct spl_image_info *spl_image,
+@@ -288,11 +480,20 @@ static int spl_romapi_load_image_stream(struct spl_image_info *spl_image,
  			break;
  	}
  
@@ -519,7 +590,7 @@ index b9ff9bb8..53f161ec 100644
  	if (p - phdr < img_header_size()) {
  		ret = rom_api_download_image(p, 0, pg);
  
-@@ -326,12 +516,15 @@ static int spl_romapi_load_image_stream(struct spl_image_info *spl_image,
+@@ -326,12 +527,15 @@ static int spl_romapi_load_image_stream(struct spl_image_info *spl_image,
  		}
  	}
  
@@ -535,7 +606,7 @@ index b9ff9bb8..53f161ec 100644
  
  		memset(&load, 0, sizeof(load));
  		spl_set_bl_len(&load, 1);
-@@ -381,6 +574,12 @@ int board_return_to_bootrom(struct spl_image_info *spl_image,
+@@ -381,6 +585,12 @@ int board_return_to_bootrom(struct spl_image_info *spl_image,
  	if (ret != ROM_API_OKAY)
  		goto err;
  
@@ -549,7 +620,7 @@ index b9ff9bb8..53f161ec 100644
  
  	switch (bstage) {
 diff --git a/board/toradex/verdin-imx8mp/spl.c b/board/toradex/verdin-imx8mp/spl.c
-index 73729a42..cb3bd6ab 100644
+index 73729a42..81e4a7f3 100644
 --- a/board/toradex/verdin-imx8mp/spl.c
 +++ b/board/toradex/verdin-imx8mp/spl.c
 @@ -8,6 +8,7 @@
@@ -684,7 +755,7 @@ index 73729a42..cb3bd6ab 100644
  }
  
  #define I2C_PAD_CTRL (PAD_CTL_DSE6 | PAD_CTL_HYS | PAD_CTL_PUE | PAD_CTL_PE)
-@@ -144,6 +225,8 @@ void board_init_f(ulong dummy)
+@@ -144,27 +225,37 @@ void board_init_f(ulong dummy)
  {
  	int ret;
  
@@ -693,7 +764,14 @@ index 73729a42..cb3bd6ab 100644
  	arch_cpu_init();
  
  	init_uart_clk(1);
-@@ -156,15 +239,21 @@ void board_init_f(ulong dummy)
+ 
+ 	board_early_init_f();
+ 
++	yk_spl_entry_mark();
++
+ 	ret = spl_early_init();
+ 	if (ret) {
+ 		debug("spl_init() failed: %d\n", ret);
  		hang();
  	}
  
@@ -762,10 +840,10 @@ index 6405374b..55a0e50f 100644
  	bool "Enable TPL"
 diff --git a/common/spl/Kconfig.yk b/common/spl/Kconfig.yk
 new file mode 100644
-index 00000000..f1fef4b0
+index 00000000..06b97313
 --- /dev/null
 +++ b/common/spl/Kconfig.yk
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,87 @@
 +# SPDX-License-Identifier: GPL-2.0+
 +#
 +# The showcase's switches for the Verdin iMX8M Plus SPL (spl-imx8mp/ of the
@@ -795,11 +873,12 @@ index 00000000..f1fef4b0
 +	  its load address with the data cache off. With this option the
 +	  image whose FIT node carries "yk,head" and "yk,tail" (sixteen bytes
 +	  each, the payload's first and last) is downloaded by the ROM
-+	  straight to its load address, after its first page was downloaded to
-+	  the buffer and compared with "yk,head". A FIT without the two
-+	  properties, or a first page that differs, is loaded by the copying
-+	  path as before. A payload whose last sixteen bytes differ from
-+	  "yk,tail" after the download is not started.
++	  straight to its load address, after its first kilobyte (one page
++	  where a page is larger) was downloaded to the buffer and compared
++	  with "yk,head". A FIT without the two properties, or a head that
++	  differs, is loaded by the copying path as before. A payload whose
++	  last sixteen bytes differ from "yk,tail" after the download is not
++	  started.
 +
 +config SPL_YK_QUIET
 +	bool "Print nothing on the way to the next stage unless something fails"
@@ -836,8 +915,20 @@ index 00000000..f1fef4b0
 +	  to be single rank: a dual-rank module trains in the single-rank
 +	  configuration too, and then runs with one rank.
 +
++config SPL_YK_ENTRY_MARK
++	bool "Write a mark to the console UART as the first thing board_init_f() prints"
++	help
++	  Instrumentation for a boot that shows nothing at all: right after
++	  board_early_init_f() has set the console UART's pins and clock,
++	  and before the driver model and the banner, the UART is set up by
++	  hand (115200 8N1, as the driver will set it again) and "[yk spl]"
++	  is written to it, past SPL_YK_QUIET's buffer. A boot that prints
++	  the mark and nothing after it got into the SPL and stopped on the
++	  way to the console; one that prints nothing never ran the SPL's
++	  board_init_f(). About 1 ms on the wire.
++
 +config SPL_YK_SUPPORT
-+	def_bool SPL_YK_STAMPS || SPL_YK_QUIET
++	def_bool SPL_YK_STAMPS || SPL_YK_QUIET || SPL_YK_ENTRY_MARK
 +
 +endmenu
 diff --git a/common/spl/spl.c b/common/spl/spl.c
@@ -911,10 +1002,10 @@ index cd905f95..6d682ce1 100644
  
 diff --git a/include/yk_spl.h b/include/yk_spl.h
 new file mode 100644
-index 00000000..7a6e37ef
+index 00000000..13ff37be
 --- /dev/null
 +++ b/include/yk_spl.h
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,120 @@
 +/* SPDX-License-Identifier: GPL-2.0+ */
 +/*
 + * The showcase's boot-time switches in the Verdin iMX8M Plus SPL
@@ -946,6 +1037,7 @@ index 00000000..7a6e37ef
 +#define YK_SPL_F_NO_CAAM		0x04U
 +#define YK_SPL_F_FIT_PAGE_SCAN		0x08U
 +#define YK_SPL_F_SINGLE_RANK_FIRST	0x10U
++#define YK_SPL_F_ENTRY_MARK		0x20U
 +
 +/* The stages. "arg" is what the comment says, 0 otherwise. */
 +enum yk_spl_stage {
@@ -1025,6 +1117,12 @@ index 00000000..7a6e37ef
 +static inline bool yk_spl_quiet_putc(const char c) { return false; }
 +static inline bool yk_spl_quiet_puts(const char *s) { return false; }
 +static inline void yk_spl_quiet_flush(void) {}
++#endif
++
++#if defined(CONFIG_SPL_BUILD) && IS_ENABLED(CONFIG_SPL_YK_ENTRY_MARK)
++void yk_spl_entry_mark(void);
++#else
++static inline void yk_spl_entry_mark(void) {}
 +#endif
 +
 +#endif /* __YK_SPL_H */

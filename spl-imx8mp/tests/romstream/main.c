@@ -4,14 +4,28 @@
  * The SPL's stream loader on the host: the patched U-Boot source file
  * arch/arm/mach-imx/spl_imx_romapi.c, compiled as it is (-DROMAPI_C), against
  * a ROM that streams a boot image file the way the i.MX8MP Boot ROM streams
- * the eMMC boot partition: whole pages, in order, never the same byte twice.
+ * the eMMC boot partition or the USB download (SDPS): whole pages, in order,
+ * never the same byte twice.
  *
- *   romstream IMAGE STREAM_START PAGESIZE EXPECT
+ *   romstream IMAGE STREAM_START PAGESIZE EXPECT [emmc|usb|usb-warm]
  *
  * STREAM_START is the image offset of the first byte the SPL gets (where the
  * ROM stopped after loading the SPL itself). EXPECT is "direct", "copy" or
  * "refuse": whether the firmware payload must have been streamed to its load
  * address, copied there, or the SPL must have stopped in hang().
+ *
+ * The last argument says what the ROM reports as the boot device: the eMMC
+ * boot partition (the default), or USB, where the ROM reports a page size of
+ * 1 (upstream U-Boot, commit ac33a7976a56: "->pagesize==1" in "the USB
+ * download case"), so PAGESIZE is 1 there. "usb-warm" also leaves in the
+ * stream buffer what an earlier attempt downloaded there, as a retry after a
+ * watchdog reset finds it: DDR keeps its content over that reset.
+ *
+ * Every destination the SPL gives the ROM must be aligned to ROM_DEST_ALIGN:
+ * the least-aligned destination the copying loader gives the ROM (the
+ * stream buffer's end behind the firmware payload, 0x...060), which is what
+ * the board has run over USB and from eMMC. A byte-aligned destination is
+ * what the first direct load did over USB.
  *
  * The memory the SPL writes is real memory at the board's addresses (the
  * OCRAM page of BL31, DDR from 0x40000000), mapped here. After the load the
@@ -31,12 +45,15 @@
 #define DDR_SIZE 0x0A000000UL /* up to 0x4A000000: the loader's RAM and the stream buffer */
 #define OCRAM_BASE 0x00900000UL
 #define OCRAM_SIZE 0x00100000UL
+#define ROM_DEST_ALIGN 32u
 
 static u8 *img;
 static size_t img_len;
 static size_t rom_pos;
 static u32 rom_page;
-static unsigned int rom_calls, rom_bad;
+static unsigned int rom_calls, rom_bad, rom_unaligned;
+static ulong rom_first_unaligned;
+static bool rom_usb;
 static size_t rom_bytes;
 static size_t copied_to_ddr; /* bytes the SPL copied to below the stream buffer */
 static jmp_buf hung;
@@ -81,6 +98,11 @@ u32 rom_api_download_image(u8 *dest, u32 offset, u32 size)
 		rom_bad++;
 		return 0;
 	}
+	if ((ulong)dest % ROM_DEST_ALIGN != 0u) {
+		if (rom_unaligned++ == 0u) {
+			rom_first_unaligned = (ulong)dest;
+		}
+	}
 	for (u32 i = 0; i < size; i++) {
 		dest[i] = rom_pos + i < img_len ? img[rom_pos + i] : 0u;
 	}
@@ -93,13 +115,14 @@ u32 rom_api_query_boot_infor(u32 info_type, u32 *info)
 {
 	switch (info_type) {
 	case QUERY_BT_DEV:
-		*info = (BT_DEV_TYPE_MMC << 16) | 1u; /* eMMC boot partition: a stream */
+		/* eMMC boot partition: a stream; USB: always one */
+		*info = rom_usb ? (u32)BT_DEV_TYPE_USB << 16 : (BT_DEV_TYPE_MMC << 16) | 1u;
 		break;
 	case QUERY_PAGE_SZ:
 		*info = rom_page;
 		break;
 	case QUERY_BT_STAGE:
-		*info = BT_STAGE_PRIMARY;
+		*info = rom_usb ? BT_STAGE_USB : BT_STAGE_PRIMARY;
 		break;
 	default:
 		*info = 0;
@@ -196,14 +219,16 @@ static void *map_at(ulong addr, size_t len)
 int main(int argc, char **argv)
 {
 	const char *expect;
+	const char *mode = argc > 5 ? argv[5] : "emmc";
 	volatile unsigned int direct = 0;
 	FILE *f;
 	int rc;
 
-	if (argc != 5) {
-		fprintf(stderr, "usage: romstream IMAGE STREAM_START PAGESIZE direct|copy|refuse\n");
+	if (argc != 5 && argc != 6) {
+		fprintf(stderr, "usage: romstream IMAGE STREAM_START PAGESIZE direct|copy|refuse [emmc|usb|usb-warm]\n");
 		return 2;
 	}
+	rom_usb = strncmp(mode, "usb", 3) == 0;
 	rom_pos = strtoul(argv[2], NULL, 0);
 	rom_page = (u32)strtoul(argv[3], NULL, 0);
 	expect = argv[4];
@@ -226,6 +251,14 @@ int main(int argc, char **argv)
 	}
 	/* A pattern where the SPL must not write: the DDR below the loader. */
 	memset((void *)DDR_BASE, 0xA5, 0x200000);
+	if (strcmp(mode, "usb-warm") == 0) {
+		/* the stream buffer as the attempt before this one left it */
+		const size_t n = img_len - rom_pos;
+
+		memcpy((void *)CONFIG_SPL_IMX_ROMAPI_LOADADDR, img + rom_pos,
+		       n < DDR_BASE + DDR_SIZE - CONFIG_SPL_IMX_ROMAPI_LOADADDR ?
+		       n : DDR_BASE + DDR_SIZE - CONFIG_SPL_IMX_ROMAPI_LOADADDR);
+	}
 
 	if (setjmp(hung) != 0) {
 		printf("  the SPL stopped in hang() after %u ROM calls\n", rom_calls);
@@ -244,6 +277,11 @@ int main(int argc, char **argv)
 	       direct == 3u ? "not applicable, copied" : "not tried");
 	if (rc != 0 || rom_bad != 0u || nloaded != 3u) {
 		printf("  FAIL: the load did not complete\n");
+		return 1;
+	}
+	if (rom_unaligned != 0u) {
+		printf("  FAIL: %u ROM downloads to destinations not %u-byte aligned, the first to 0x%lx\n",
+		       rom_unaligned, ROM_DEST_ALIGN, rom_first_unaligned);
 		return 1;
 	}
 	for (unsigned int i = 0; i < nloaded; i++) {

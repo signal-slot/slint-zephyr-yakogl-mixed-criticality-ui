@@ -44,6 +44,7 @@
 #define CLUSTER_SPL_F_NO_CAAM 0x04u
 #define CLUSTER_SPL_F_FIT_PAGE_SCAN 0x08u
 #define CLUSTER_SPL_F_SINGLE_RANK_FIRST 0x10u
+#define CLUSTER_SPL_F_ENTRY_MARK 0x20u
 
 /* The stages; "arg" is what the comment says, 0 otherwise. */
 enum cluster_spl_stage {
