@@ -82,7 +82,7 @@ Supervisor はこの設定で警告とエラーだけを出し、次の行を ma
 | 1 | `[YKWD] WDOG1 armed: WCR ... -> ..., expiry 60000 ms; fed every second, ...` | main ループの最初の周回 | `expiry 60000 ms`、`bound 0 s` |
 | 2 | `[YKM7] image 1546608 bytes, 6 records, build 0x........: loaded and released in N ms (SiP rc 0, started 1)` | M7 が上がったあと | バイト数とレコード数は `route3-payload.sh` の出力と同じ。build は M7 のビルドの `zephyr/mcui_build_id.txt` と同じ。`SiP rc 0, started 1` |
 | 3 | `[YKM7] status block +N ms, up +N ms after the release: build 0x........, status v10, boot_mark 0x1f` | 同上 | build が行 2 と同じ。`status v10`、`boot_mark 0x1f`（M7 が frame ループまで進んだ） |
-| 4 | `[YKM7] panel: cold bring-up 0 in N ms; K frames held back for it` | 最初のフレームがパネルに出たあと | 戻り値 0。K は 0 のはず（パネルのほうが先に上がる） |
+| 4 | `[YKM7] panel: cold bring-up 0 in N ms; frames before it: ..., K dropped` | 最初のフレームがパネルに出たあと | 戻り値 0。リッチ UI のフレームがパネルより先にできたときは `the newest kept and published as it came up`（最初の絵はそのフレーム）、パネルのほうが先なら `none kept`。K はパネルより前にできて、より新しいフレームに置き換えられた数 |
 | 5 | `[YKM7] first frame on the panel +N ms after the release: lcdif_flags 0x7, ring_verdict 7` | 同上 | `lcdif_flags 0x7`（走査中、M7 が所有、形状一致）、`ring_verdict 7`（フレームを受理） |
 | 6 | `[YKTL] loader us: ...`、`[YKTL] a53 route 3 us: ...`、`[YKTL] m7 us: ...` | 同上 | 0 でない値。`m7 us` の `backlight` が、SPL がカウンタを動かしてから最初に光った絵までの時間 |
 | 7 | `[YKTL] a53 us of the system counter (8000000 Hz): ...`、`[YKTL] a53 rich UI: ...`、`[YKTL] a53 shaders: ...` | 同上 | AM62P と同じ形式 |
@@ -95,7 +95,7 @@ TF-A は M7 のクロックに触らないので、止まっていれば Supervi
 
 ```
 link: frame ring, M7 up: published=... dropped=0 ... shown=... vsyncs=... m7-lost=0 ... m7-verdict=7
-m7 start: up; image 1546608 bytes build 0x........; status +N ms, up +N ms, first frame +N ms; panel running, frames held back for it=0
+m7 start: up; image 1546608 bytes build 0x........; status +N ms, up +N ms, first frame +N ms; panel running, a frame was kept and published for it, frames before it dropped=0
 ```
 
 `published` と `vsyncs` が毎秒約 60 ずつ増えていれば、リッチ UI がパネルの周期で出ている。
@@ -137,7 +137,7 @@ M7 は自分の起動から 2 秒（`CONFIG_MCUI_M7_FIRST_FRAME_WAIT_MS`）だ�
 | 暗いまま、`NO M7: stopped again: the panel did not come up` と `the panel did not come up (rc)` | パネルの立ち上げが失敗した。M7 は LCDIF を読む前に止めてある | 表示ドライバのエラー行（ブリッジ、DSIM、電源ドメイン） |
 | `M7: runs another map; this image publishes nothing to it` | M7 のビルドが別のマップか別の ring version | M7 と Supervisor を同じツリーからビルドし直す |
 | 最初に安全レイヤだけが黒の上に出て、あとからリッチ UI が加わる | リッチ UI の最初のフレームが M7 の 2 秒の期限より遅い。または A53 の heartbeat が 1.5 秒以上空いた（`m7-verdict=2` を経由する） | 行 7 の `a53 rich UI` の各時刻 |
-| 絵は出るが、行 4 の K が大きい | リッチ UI のほうがパネルより先に用意できた。捨てたフレームの数であり、故障ではない | 行 6 の `panel start` と `on` |
+| 絵は出るが、行 4 の K が大きい | リッチ UI のほうがパネルよりずっと先に用意できた。パネルを待つあいだに新しいフレームで置き換えた数であり、故障ではない（最後の 1 枚はパネルが上がった時点で出す） | 行 6 の `panel start` と `on` |
 | 絵が止まり、`mcui stats` が `M7 lost` | M7 が動作中に止まった。Supervisor は再起動しない | M7 の status ブロック |
 | 安全レイヤの無いリッチ UI が光って見える | 設計上は起きない（Supervisor はパネルへ出す経路を持たず、LCDIF は M7 だけが切り替える）。起きたら不具合である | `mcui stats` の 2 行 |
 

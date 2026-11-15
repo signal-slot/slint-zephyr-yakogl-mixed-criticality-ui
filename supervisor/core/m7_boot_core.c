@@ -32,6 +32,18 @@
  *   the panel runs because the M7 touches the display only to flip, and on
  *   such a start flips nothing before it has a frame, and a frame is
  *   published only once the panel runs (m7_boot_core_send_frame()).
+ *
+ * - A frame finished before the panel runs is kept, not dropped, and the
+ *   poll that first sees the panel running publishes it. Dropped, as it was
+ *   until 2026-11-15, the first picture waited for the rich UI's next frame:
+ *   frame 1 was finished 9 ms before the panel (523.5 and 532.5 ms on the
+ *   board), the rich UI, which saw every buffer free again, drew frame 2
+ *   into frame 1's buffer on the display loop's plain timer (no vsync
+ *   reports come before a frame is on the panel) and handed it over at the
+ *   tick after, and the M7 found that one at 554.4 ms and latched it at
+ *   560.3, two panel periods after the vblank frame 1 could have made. The
+ *   kept frame's buffer stays the sender's to leave alone
+ *   (m7_boot_core_seq_shown()); a newer frame takes its place and frees it.
  * - An M7 that does not come up is stopped again, so that it cannot start
  *   flipping minutes later under an image that has stopped expecting it.
  *
@@ -438,8 +450,19 @@ enum m7_boot_state m7_boot_core_start(struct m7_boot *mb, struct link_ring *lr,
 	return mb->state;
 }
 
+/* The kept frame never reaches the ring: counted with the frames before the
+ * panel that did not, and its buffer is the sender's again. */
+static void discard_kept(struct m7_boot *mb)
+{
+	if (mb->panel_held) {
+		mb->panel_held = false;
+		mb->panel_drops++;
+	}
+}
+
 static uint32_t give_up(struct m7_boot *mb, enum m7_boot_reason why)
 {
+	discard_kept(mb);
 	mb->ops->stop(mb->ctx);
 	link_ring_core_m7_absent(mb->lr);
 	mb->state = M7_BOOT_STOPPED;
@@ -477,6 +500,7 @@ uint32_t m7_boot_core_poll(struct m7_boot *mb, uint32_t now_ms)
 			 * link publishes nothing to it. Not stopped: a safety
 			 * layer of another build is still a safety layer. */
 			mb->state = M7_BOOT_MISMATCH;
+			discard_kept(mb);
 			ev |= M7_BOOT_EV_STATE;
 		} else if (since >= mb->m7_wait_ms) {
 			ev |= give_up(mb, M7_BOOT_ABSENT);
@@ -494,6 +518,19 @@ uint32_t m7_boot_core_poll(struct m7_boot *mb, uint32_t now_ms)
 		ev |= give_up(mb, M7_BOOT_NO_PANEL);
 	}
 
+	/*
+	 * The frame kept for the panel goes out in the pass that saw it
+	 * running, after the link's look (link_ring_core_poll() ran first in
+	 * this pass) and the M7's verdict above: published like a frame handed
+	 * over now. The M7 takes it at its next look, composites its layer into
+	 * it and flips at the next vblank -- the first lit picture is still
+	 * that composite: the backlight is the M7's, after that flip latched.
+	 */
+	if (mb->panel_running && mb->panel_held) {
+		mb->panel_held = false;
+		mb->panel_kept = link_ring_core_send_frame(mb->lr, &mb->panel_frame);
+	}
+
 	if (!mb->first_shown && mb->lr->stats.vsyncs != 0u) {
 		mb->first_shown = true;
 		mb->first_shown_ms = since;
@@ -505,10 +542,28 @@ uint32_t m7_boot_core_poll(struct m7_boot *mb, uint32_t now_ms)
 bool m7_boot_core_send_frame(struct m7_boot *mb, const struct cluster_frame *f)
 {
 	if (!mb->panel_running) {
-		mb->panel_drops++;
+		if (mb->state == M7_BOOT_STARTING || mb->state == M7_BOOT_UP) {
+			/* Kept for the panel; the one it replaces is older and
+			 * its buffer is the sender's again (seq_shown below). */
+			discard_kept(mb);
+			mb->panel_frame = *f;
+			mb->panel_held = true;
+		} else {
+			/* No M7 of ours will show it (not started, stopped, or
+			 * one of another map): nothing to keep it for. */
+			mb->panel_drops++;
+		}
 		return false;
 	}
 	return link_ring_core_send_frame(mb->lr, f);
+}
+
+uint32_t m7_boot_core_seq_shown(const struct m7_boot *mb)
+{
+	if (mb->panel_held) {
+		return mb->panel_frame.seq;
+	}
+	return mb->lr != NULL ? link_ring_core_seq_shown(mb->lr) : UINT32_MAX;
 }
 
 const char *m7_boot_state_str(enum m7_boot_state s)

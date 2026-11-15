@@ -21,7 +21,13 @@
  *   - the M7 itself: m7_model_boot() and m7_tick(), the firmware's main()
  *     as far as it touches the window. It starts a set time after the
  *     release, reads the session from its control block as main.c does,
- *     writes its status block and beats every 10 ms.
+ *     writes its status block and beats every 10 ms (or every millisecond,
+ *     as main.c's 100 us rest while a handed-over start waits, where a test
+ *     asks). A flip latches at once, or, where a test gives the panel a
+ *     period, at the first vblank after the composite, with `shown` written
+ *     only then and the M7 busy until then, as panel_show() blocks;
+ *   - the pixels: each buffer remembers the frame last drawn into it, and a
+ *     flip checks that the buffer still holds the frame the M7 took.
  *
  * The order of the Zephyr half is modelled too (link_ring.c with
  * CONFIG_MCUI_M7_BOOT): the start runs on the link's thread with the link's
@@ -239,7 +245,41 @@ static struct {
 	enum app_frame_verdict first_verdict;
 	enum app_frame_verdict verdict;
 	bool lcdif_touched; /* it flipped: it read the LCDIF */
+	uint32_t tick_ms;   /* its loop's period (setup: M7_TICK_MS) */
+	/* The panel's timing, in microseconds of the test's clock (now_ms * 1000);
+	 * vblank_us 0: a flip latches at once. */
+	uint32_t vblank_us, vblank_phase_us, compose_us;
+	uint32_t busy_until_us;   /* a flip waits for its vblank until then */
+	uint32_t pending_shown;   /* written into the ring when it latches */
+	uint32_t pending_pixels;  /* the sender's frame in the buffer it flipped to */
+	uint32_t first_latch_us;  /* the first latch, 0: none yet */
+	uint32_t first_latch_seq;
 } M7;
+
+/* the sender's buffers' contents: the seq of the frame last drawn into each */
+static uint32_t pixels_of[LINK_RING_BUFS];
+
+/* The sender's seq of the frame the ring numbered `ring_seq` (the link's
+ * record of its last publishes); 0: none. */
+static uint32_t sender_seq_of_ring(uint32_t ring_seq)
+{
+	for (unsigned int i = 0; i < L.sent_count; i++) {
+		if (L.sent[i].ring_seq == ring_seq) {
+			return L.sent[i].sender_seq;
+		}
+	}
+	return 0u;
+}
+
+static int buffer_of(uint64_t pa)
+{
+	for (int i = 0; i < (int)LINK_RING_BUFS; i++) {
+		if ((uint64_t)M7_FB_A53_ADDR + (uint64_t)i * M7_FB_STRIDE == pa) {
+			return i;
+		}
+	}
+	return -1;
+}
 
 /* main() up to its loop (platform/fw_imx8mp/src/main.c): the status block,
  * the page, and the session an A53 that started it left in the control
@@ -273,8 +313,20 @@ static void m7_tick(void)
 	};
 	struct app_frame_pick pick;
 
+	const uint32_t now_us = now_ms * 1000u;
+
 	if (M7.silent) {
 		return;
+	}
+	if (M7.busy_until_us != 0u) {
+		if (now_us < M7.busy_until_us) {
+			return; /* in panel_show(), waiting for the vblank */
+		}
+		M7.busy_until_us = 0u;
+		zassert_equal(pixels_of[buffer_of(M7.scan_pa)], M7.pending_pixels,
+			      "frame %u was drawn over between its composite and its vblank",
+			      M7.pending_pixels);
+		cluster_frame_ring_set_shown(RING, M7.pending_shown);
 	}
 	STATUS->heartbeat++;
 	app_frame_select(RING, now_ms, &M7.st, &pick);
@@ -298,10 +350,41 @@ static void m7_tick(void)
 		zassert_equal(HW.panel, M7_BOOT_PANEL_RUNNING,
 			      "the M7 flips to frame %u and the panel does not run: a bus fault",
 			      pick.seq);
+		{
+			const int b = buffer_of(pick.pa);
+
+			zassert_true(b >= 0, "the M7 flips to 0x%x, not a buffer of the ring",
+				     (uint32_t)pick.pa);
+			zassert_equal(pixels_of[b], sender_seq_of_ring(pick.seq),
+				      "buffer %d holds frame %u, the M7 took frame %u (ring %u): drawn "
+				      "into before it reached the panel",
+				      b, pixels_of[b], sender_seq_of_ring(pick.seq), pick.seq);
+			M7.pending_pixels = pixels_of[b];
+		}
 		M7.scan_pa = pick.pa;
 		M7.latches++;
 		frame_policy_flipped(&M7.pol);
-		cluster_frame_ring_set_shown(RING, pick.seq);
+		if (M7.vblank_us == 0u) {
+			if (M7.first_latch_us == 0u) {
+				M7.first_latch_us = now_us;
+				M7.first_latch_seq = pick.seq;
+			}
+			cluster_frame_ring_set_shown(RING, pick.seq);
+			break;
+		}
+		{
+			/* the composite, then the first vblank after it */
+			const uint32_t ready = now_us + M7.compose_us;
+			const uint32_t k = (ready - M7.vblank_phase_us + M7.vblank_us - 1u) / M7.vblank_us;
+			const uint32_t latch = M7.vblank_phase_us + k * M7.vblank_us;
+
+			if (M7.first_latch_us == 0u) {
+				M7.first_latch_us = latch;
+				M7.first_latch_seq = pick.seq;
+			}
+			M7.busy_until_us = latch;
+			M7.pending_shown = pick.seq;
+		}
 		break;
 	default:
 		break;
@@ -318,8 +401,8 @@ static struct {
 
 static int ui_pick(void)
 {
-	/* link_ring.c, platform_link_ring_seq_shown() */
-	const uint32_t shown = G.open ? link_ring_core_seq_shown(&L) : link_ring_gate_seq_shown(&G);
+	/* link_ring.c, platform_link_ring_seq_shown() with CONFIG_MCUI_M7_BOOT */
+	const uint32_t shown = G.open ? m7_boot_core_seq_shown(&MB) : link_ring_gate_seq_shown(&G);
 
 	for (int i = 0; i < (int)LINK_RING_BUFS; i++) {
 		if (UI.seq_of[i] == 0 || UI.seq_of[i] < shown) {
@@ -346,6 +429,7 @@ static int ui_frame(void)
 	f.pa = UI.pa[buf];
 	f.seq = ++UI.seq;
 	UI.seq_of[buf] = f.seq;
+	pixels_of[buf] = f.seq; /* drawn */
 	/* link_ring.c, platform_link_send_frame() */
 	if (link_ring_gate_hold(&G, &f)) {
 		return 2;
@@ -385,7 +469,7 @@ static uint32_t run(uint32_t ms)
 		if (HW.released && !M7.up && now_ms - HW.released_at >= M7.boot_ms) {
 			m7_model_boot();
 		}
-		if (HW.released && M7.up && (now_ms - HW.released_at) % M7_TICK_MS == 0u) {
+		if (HW.released && M7.up && (now_ms - HW.released_at) % M7.tick_ms == 0u) {
 			m7_tick();
 		}
 		if (now_ms % 100u == 0u) {
@@ -431,6 +515,8 @@ static void setup(void *unused)
 	HW.panel = M7_BOOT_PANEL_RUNNING;
 	M7.boot_ms = 120u;
 	M7.fb_w = M7_FB_W;
+	M7.tick_ms = M7_TICK_MS;
+	memset(pixels_of, 0, sizeof(pixels_of));
 	ops = (struct m7_boot_ops){
 		.started = op_started, .ddr_load = op_ddr_load, .tcm_write = op_tcm_write,
 		.tcm_read = op_tcm_read, .release = op_release, .stop = op_stop, .panel = op_panel,
@@ -906,6 +992,13 @@ ZTEST(m7_boot, test_a_frame_finished_before_the_m7_is_up_is_its_first_picture)
 	zassert_equal(ui_frame(), 1, "the buffers are back");
 }
 
+/*
+ * Before the panel runs nothing is published (the M7 would flip to it and
+ * read an LCDIF without power). The newest frame is kept, the one it replaces
+ * gives its buffer back, the kept one's buffer is never drawn into, and the
+ * pass that sees the panel running publishes it: the first picture is the
+ * newest frame finished before the panel, not the next one after it.
+ */
 ZTEST(m7_boot, test_no_frame_is_published_before_the_panel_runs)
 {
 	uint32_t ev;
@@ -915,21 +1008,116 @@ ZTEST(m7_boot, test_no_frame_is_published_before_the_panel_runs)
 	(void)run(300); /* the M7 is up and waits for a frame */
 	zassert_equal(MB.state, M7_BOOT_UP);
 	for (unsigned int i = 0; i < 10u; i++) {
-		zassert_equal(ui_frame(), 0, "frame %u: held back, and its buffer stays free", i);
+		const int buf = ui_pick();
+
+		zassert_true(buf >= 0, "frame %u: a buffer to draw into", i + 1u);
+		zassert_true(i == 0u || UI.seq_of[buf] != i,
+			     "frame %u is drawn into the buffer of frame %u, which is kept", i + 1u, i);
+		zassert_equal(ui_frame(), 0, "frame %u: kept, not published", i + 1u);
+		zassert_true(MB.panel_held);
+		zassert_equal(m7_boot_core_seq_shown(&MB), i + 1u, "its buffer is counted as the panel's");
 		(void)run(16);
 	}
-	zassert_equal(MB.panel_drops, 10u, "counted");
+	zassert_equal(MB.panel_drops, 9u, "the nine it replaced are counted");
 	zassert_equal(RING->produced, 0u, "nothing reached the ring");
 	zassert_false(M7.lcdif_touched, "so the M7 flipped nothing");
 
 	HW.panel = M7_BOOT_PANEL_RUNNING;
-	ev = run(2);
+	ev = run(1);
 	zassert_true((ev & M7_BOOT_EV_PANEL) != 0u);
-	zassert_equal(ui_frame(), 1, "published once the panel runs");
+	zassert_equal(RING->produced, 1u, "the kept frame is published in the pass that saw the panel");
+	zassert_false(MB.panel_held);
+	zassert_true(MB.panel_kept);
+	zassert_equal(L.stats.published, 1u);
 	(void)run(30);
 	zassert_true(M7.lcdif_touched);
+	zassert_equal(sender_seq_of_ring(M7.first_latch_seq), 10u,
+		      "the first picture is the newest frame before the panel");
 	zassert_true(MB.first_shown);
+	zassert_equal(ui_frame(), 1, "and the frames after it are published as they come");
 	zassert_equal(HW.stops, 0u);
+}
+
+/*
+ * The board's order of 2026-11-15 (eMMC boot, microseconds of the system
+ * counter): the M7 released at 474.2 ms and up at once, the rich UI's frame 1
+ * finished at 523.5 ms, the panel up at 532.5 ms, its vblanks every 16.51 ms
+ * (60.57 Hz) on a phase that put one at 527.28 ms (the M7 latched at 560.30,
+ * two periods later), the M7's composite of a frame 1.25 ms. Then frame 1 was
+ * dropped and frame 2, handed over at 554.4 ms, was the first picture at
+ * 560.3. Now frame 1 is kept and published in the link's pass that sees the
+ * panel, and is on the panel at the first vblank after its composite: within
+ * one panel period of the panel coming up. The link's thread looks once a
+ * millisecond here (500 us on the board), the M7 once a millisecond (100 us).
+ */
+ZTEST(m7_boot, test_a_frame_finished_before_the_panel_is_on_it_within_one_period)
+{
+	const uint32_t panel_on_us = 532528u, period_us = 16510u;
+	uint32_t ev;
+
+	HW.panel = M7_BOOT_PANEL_PENDING;
+	M7.boot_ms = 1u;
+	M7.tick_ms = 1u;
+	M7.vblank_us = period_us;
+	M7.vblank_phase_us = 527277u - 31u * period_us; /* a vblank at 527.277 ms */
+	M7.compose_us = 1250u;
+	now_ms = 474u;
+	zassert_equal(start(), M7_BOOT_STARTING);
+	(void)run(523u - 474u);
+	zassert_equal(MB.state, M7_BOOT_UP, "%s", m7_boot_state_str(MB.state));
+
+	zassert_equal(ui_frame(), 0, "frame 1 at 523 ms: kept for the panel");
+	zassert_equal(RING->produced, 0u);
+	zassert_equal(m7_boot_core_seq_shown(&MB), 1u, "its buffer is not the rich UI's");
+	zassert_not_equal(ui_pick(), 0, "frame 2 goes into another buffer");
+	(void)run(532u - 523u);
+	zassert_equal(RING->produced, 0u, "nothing published before the panel runs");
+	zassert_false(M7.lcdif_touched);
+
+	HW.panel = M7_BOOT_PANEL_RUNNING; /* up at 532.528 */
+	ev = run(1);
+	zassert_true((ev & M7_BOOT_EV_PANEL) != 0u);
+	zassert_equal(RING->produced, 1u, "frame 1 published at %u ms", now_ms);
+	ev = run(554u - now_ms); /* to 554 ms, where frame 2 came on the board */
+	zassert_true((ev & M7_BOOT_EV_FIRST_SHOWN) != 0u);
+	zassert_equal(sender_seq_of_ring(M7.first_latch_seq), 1u, "the first picture is frame 1");
+	zassert_equal(M7.scan_pa, (uint32_t)UI.pa[0]);
+	zassert_true(M7.first_latch_us > panel_on_us, "never before the panel");
+	zassert_true(M7.first_latch_us - panel_on_us <= period_us,
+		     "lit %u us after the panel came up, more than a period", M7.first_latch_us - panel_on_us);
+	zassert_equal(M7.first_latch_us, 527277u + period_us, "the vblank at 543.787 ms");
+	zassert_true(MB.panel_kept);
+	zassert_equal(MB.panel_drops, 0u);
+
+	/* frame 2 (554 ms on the board) is published and follows at the next vblank */
+	zassert_equal(ui_frame(), 1);
+	(void)run(30);
+	zassert_equal(M7.latches, 2u);
+	zassert_equal(link_ring_core_seq_shown(&L), 2u);
+}
+
+/* Kept for the panel, given up on with the M7: the frame is dropped and
+ * counted, its buffer is the rich UI's again. */
+ZTEST(m7_boot, test_a_frame_kept_for_a_panel_that_fails_is_dropped_and_counted)
+{
+	HW.panel = M7_BOOT_PANEL_PENDING;
+	zassert_equal(start(), M7_BOOT_STARTING);
+	(void)run(300);
+	zassert_equal(ui_frame(), 0);
+	zassert_true(MB.panel_held);
+	HW.panel = M7_BOOT_PANEL_FAILED;
+	(void)run(2);
+	zassert_equal(MB.state, M7_BOOT_STOPPED);
+	zassert_false(MB.panel_held);
+	zassert_false(MB.panel_kept);
+	zassert_equal(MB.panel_drops, 1u);
+	zassert_equal(m7_boot_core_seq_shown(&MB), UINT32_MAX, "every buffer is the sender's");
+	zassert_equal(RING->produced, 0u);
+	zassert_false(M7.lcdif_touched);
+	/* and nothing is kept after the stop */
+	zassert_equal(ui_frame(), 0);
+	zassert_false(MB.panel_held);
+	zassert_equal(MB.panel_drops, 2u);
 }
 
 /* ===================================== the rich UI runs beside the start */
@@ -980,24 +1168,28 @@ ZTEST(m7_boot, test_a_frame_finished_during_the_start_is_held_and_is_the_first_p
 
 /* The same with the panel still coming up at the first pass: the held frame
  * meets the rule every frame meets then (not published before the panel
- * runs: the M7 would flip to it), is counted there, and the next one after
- * the panel is up is the first picture. */
+ * runs: the M7 would flip to it), is kept there, and is the first picture
+ * once the panel is up; a frame after it takes its place. */
 ZTEST(m7_boot, test_a_frame_held_for_the_start_still_waits_for_the_panel)
 {
 	HW.panel = M7_BOOT_PANEL_PENDING;
 	link_ring_gate_init(&G);
 	zassert_equal(ui_frame(), 2);
 	zassert_equal(start(), M7_BOOT_STARTING);
-	zassert_equal(link_first_pass(), 0, "handed over, held back for the panel");
-	zassert_equal(MB.panel_drops, 1u, "counted with the frames held back for the panel");
+	zassert_equal(link_first_pass(), 0, "handed over, kept for the panel");
+	zassert_true(MB.panel_held);
+	zassert_equal(MB.panel_drops, 0u);
 	zassert_equal(RING->produced, 0u);
-	zassert_equal(ui_frame(), 0, "its buffer is free again, and the next frame waits as well");
+	zassert_equal(ui_frame(), 0, "the next frame is kept in its place");
+	zassert_equal(MB.panel_drops, 1u, "the one replaced is counted");
+	zassert_equal(m7_boot_core_seq_shown(&MB), 2u);
 
 	HW.panel = M7_BOOT_PANEL_RUNNING;
 	(void)run(2);
-	zassert_equal(ui_frame(), 1);
+	zassert_equal(RING->produced, 1u, "published when the panel came up");
 	(void)run(200);
 	zassert_true(MB.first_shown);
+	zassert_equal(sender_seq_of_ring(M7.first_latch_seq), 2u);
 	zassert_equal(HW.stops, 0u);
 }
 
@@ -1190,8 +1382,9 @@ ZTEST(m7_boot, test_an_image_that_does_not_bring_the_panel_up_takes_it_as_runnin
 	ops.panel = NULL;
 	HW.panel = M7_BOOT_PANEL_RUNNING; /* for the model's flip check: somebody brought it up */
 	zassert_equal(start(), M7_BOOT_STARTING);
-	zassert_equal(ui_frame(), 0, "before the first look nothing is known");
+	zassert_equal(ui_frame(), 0, "before the first look nothing is known: kept");
 	(void)run(1);
+	zassert_equal(RING->produced, 1u, "and published at the first look");
 	zassert_equal(ui_frame(), 1);
 	(void)run(3000);
 	zassert_equal(MB.state, M7_BOOT_UP);

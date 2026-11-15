@@ -135,7 +135,8 @@ struct m7_boot_ops {
 #define M7_BOOT_EV_STATE 0x1u       /* enum m7_boot_state changed */
 #define M7_BOOT_EV_STATUS 0x2u      /* the M7's status block appeared ('SAF7') */
 #define M7_BOOT_EV_FIRST_SHOWN 0x4u /* the M7 has a frame of ours on the panel */
-#define M7_BOOT_EV_PANEL 0x8u       /* the panel came up: frames are published from now */
+#define M7_BOOT_EV_PANEL 0x8u       /* the panel came up: frames are published from now,
+				     * and the one kept for it already is */
 
 struct m7_boot_tl;
 
@@ -171,7 +172,14 @@ struct m7_boot {
 	uint32_t up_ms;         /* released to M7_BOOT_UP */
 
 	bool panel_running;     /* seen running once: it does not stop */
-	uint32_t panel_drops;   /* frames handed over before the panel ran */
+	/* The newest frame handed over before the panel ran, kept for it and
+	 * published by the poll that sees it running (m7_boot_core_send_frame()). */
+	bool panel_held;
+	struct cluster_frame panel_frame;
+	bool panel_kept;        /* a kept frame was published when the panel came up */
+	uint32_t panel_drops;   /* frames handed over before the panel ran that never
+				 * reached the ring: replaced by a newer one, or given
+				 * up with the M7 */
 	bool first_shown;       /* M7_BOOT_EV_FIRST_SHOWN was reported */
 	uint32_t first_shown_ms; /* released to the first frame on the panel */
 };
@@ -220,12 +228,25 @@ enum m7_boot_state m7_boot_core_start(struct m7_boot *mb, struct link_ring *lr,
 uint32_t m7_boot_core_poll(struct m7_boot *mb, uint32_t now_ms);
 
 /*
- * Hand a frame to the link. Before the panel runs it is dropped and counted
- * here: the M7 flips to the first frame it finds, and a flip reads the LCDIF,
- * a bus fault on that core while the display's power domain is off. Returns
- * what link_ring_core_send_frame() returns, or false for a drop here.
+ * Hand a frame to the link. Before the panel runs it is not published: the
+ * M7 flips to the first frame it finds, and a flip reads the LCDIF, a bus
+ * fault on that core while the display's power domain is off. It is kept
+ * instead (the newest one; one it replaces is counted in panel_drops), and
+ * the poll that first sees the panel running publishes it, so that a frame
+ * finished before the panel is the first picture as soon as the panel runs.
+ * Kept only for an M7 that is starting or up; otherwise it is counted and
+ * dropped. Returns what link_ring_core_send_frame() returns, or false for a
+ * frame kept or dropped here.
  */
 bool m7_boot_core_send_frame(struct m7_boot *mb, const struct cluster_frame *f);
+
+/*
+ * The sender's "shown" (display_hw_seq_shown()): the kept frame's seq while
+ * one is kept -- its buffer is not the sender's to draw into, it is about to
+ * be the panel's; the older ones are -- and the link's otherwise
+ * (link_ring_core_seq_shown()).
+ */
+uint32_t m7_boot_core_seq_shown(const struct m7_boot *mb);
 
 /* ---- the cold-start timeline (<cluster/boot_timeline.h>) ------------------ */
 

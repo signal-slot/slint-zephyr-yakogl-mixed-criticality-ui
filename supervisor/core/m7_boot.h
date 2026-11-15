@@ -33,11 +33,17 @@ void m7_boot_start(struct link_ring *lr);
 uint32_t m7_boot_poll_locked(uint32_t now_ms);
 void m7_boot_poll_unlocked(uint32_t ev);
 
-/* A frame from the rich UI, under the link's lock: held back until the panel
- * runs, otherwise handed to the ring. */
+/* A frame from the rich UI, under the link's lock: kept until the panel runs
+ * (the newest one; published by the poll that sees the panel running),
+ * otherwise handed to the ring. */
 bool m7_boot_send_frame_locked(const struct cluster_frame *f);
 
-/* Frames held back because the panel was not running yet. */
+/* The sender's "shown" once the link's gate is open, under the link's lock:
+ * the kept frame's seq while one is kept, the link's otherwise. */
+uint32_t m7_boot_seq_shown_locked(void);
+
+/* Frames handed over before the panel ran that never reached the ring
+ * (replaced by a newer one, or given up with the M7). */
 uint32_t m7_boot_panel_drops(void);
 
 /* What happened, printed once from the Supervisor's main loop when the first

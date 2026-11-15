@@ -73,8 +73,11 @@
  *                     beats is published, not dropped.
  *   the thread        after each look at the M7: has it come up, has the
  *                     panel, has either taken too long (the M7 is stopped).
- *   a frame           is held back until the panel runs: the M7 flips to
- *                     the first frame it finds, and a flip reads the LCDIF.
+ *   a frame           is kept until the panel runs (the newest one, its
+ *                     buffer counted as the panel's), and the thread's
+ *                     pass that sees the panel running publishes it: the
+ *                     M7 flips to the first frame it finds, and a flip
+ *                     reads the LCDIF.
  * Without the option nothing here starts an M7 or looks at a panel.
  *
  * Why the start is on the thread and not in platform_link_init(): the load
@@ -252,9 +255,16 @@ uint32_t platform_link_frames_dropped(void)
 uint32_t platform_link_ring_seq_shown(void)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);
+#if defined(CONFIG_MCUI_M7_BOOT)
+	/* With a frame kept for the panel, that frame's: its buffer is not to
+	 * be drawn into, it is the panel's first picture. */
+	const uint32_t open_shown = m7_boot_seq_shown_locked();
+#else
+	const uint32_t open_shown = link_ring_core_seq_shown(&L);
+#endif
 	const uint32_t shown = !mapped ? UINT32_MAX
 			       : !G.open ? link_ring_gate_seq_shown(&G)
-					 : link_ring_core_seq_shown(&L);
+					 : open_shown;
 
 	k_spin_unlock(&lock, key);
 	return shown;

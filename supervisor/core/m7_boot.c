@@ -508,6 +508,11 @@ bool m7_boot_send_frame_locked(const struct cluster_frame *f)
 	return m7_boot_core_send_frame(&MB, f);
 }
 
+uint32_t m7_boot_seq_shown_locked(void)
+{
+	return m7_boot_core_seq_shown(&MB);
+}
+
 uint32_t m7_boot_panel_drops(void)
 {
 	return MB.panel_drops;
@@ -594,8 +599,10 @@ void m7_boot_report(void)
 		uint32_t panel_ms = 0;
 		const int panel_rc = sup_panel_result(&panel_ms);
 
-		printk("[YKM7] panel: cold bring-up %d in %u ms; %u frames held back for it\n",
-		       panel_rc, panel_ms, MB.panel_drops);
+		printk("[YKM7] panel: cold bring-up %d in %u ms; frames before it: %s, %u dropped\n",
+		       panel_rc, panel_ms,
+		       MB.panel_kept ? "the newest kept and published as it came up" : "none kept",
+		       MB.panel_drops);
 #endif
 		printk("[YKM7] first frame on the panel +%u ms after the release: lcdif_flags 0x%x, "
 		       "ring_verdict %u\n",
@@ -608,9 +615,11 @@ void m7_boot_describe(char *buf, size_t len)
 {
 	snprintf(buf, len,
 		 "m7 start: %s%s%s; image %u bytes build 0x%08x; status +%u ms, up +%u ms, first frame "
-		 "+%u ms; panel %s, frames held back for it=%u",
+		 "+%u ms; panel %s, a frame %s for it, frames before it dropped=%u",
 		 m7_boot_state_str(MB.state), MB.reason != M7_BOOT_OK ? ": " : "",
 		 MB.reason != M7_BOOT_OK ? m7_boot_reason_str(MB.reason) : "", MB.blob_bytes,
 		 MB.blob_build_id, MB.status_ms, MB.up_ms, MB.first_shown_ms,
-		 MB.panel_running ? "running" : "not running", MB.panel_drops);
+		 MB.panel_running ? "running" : "not running",
+		 MB.panel_held ? "kept" : MB.panel_kept ? "was kept and published" : "never kept",
+		 MB.panel_drops);
 }
