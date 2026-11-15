@@ -15,10 +15,10 @@
 #   spl-fast-f1/    spl-fast + the single-rank LPDDR4 configuration first (F1)
 #   spl-direct/     stamps + direct load (A), the console on
 #   spl-lean/       spl-fast without the direct load
-#                   (spl-fast and spl-direct also write "[yk spl]" to the
-#                   console UART at the start of board_init_f(): the
-#                   instrumentation SPL_YK_ENTRY_MARK, for a boot that shows
-#                   nothing)
+#                   (spl-fast and spl-direct also write "[yk spl]", "[yk dl]"
+#                   and "[yk go]" to UART1, the Mallow carrier's only UART:
+#                   SPL_YK_ENTRY_MARK; spl-direct also copies its console
+#                   output there: SPL_YK_CONSOLE_UART1)
 #                   each with u-boot-spl.bin, u-boot-spl-nodtb.bin,
 #                   u-boot-spl.dtb, u-boot-spl.sym and yk.config (the switches
 #                   as the build's .config has them)
@@ -87,7 +87,7 @@ VARIANTS=(
 	"own:"
 	"stamps:SPL_YK_STAMPS"
 	"fast:SPL_YK_STAMPS SPL_YK_DIRECT_LOAD SPL_YK_QUIET SPL_YK_NO_CAAM SPL_YK_FIT_PAGE_SCAN SPL_YK_ENTRY_MARK"
-	"direct:SPL_YK_STAMPS SPL_YK_DIRECT_LOAD SPL_YK_ENTRY_MARK"
+	"direct:SPL_YK_STAMPS SPL_YK_DIRECT_LOAD SPL_YK_ENTRY_MARK SPL_YK_CONSOLE_UART1"
 	"lean:SPL_YK_STAMPS SPL_YK_QUIET SPL_YK_NO_CAAM SPL_YK_FIT_PAGE_SCAN"
 	"fast-f1:SPL_YK_STAMPS SPL_YK_DIRECT_LOAD SPL_YK_QUIET SPL_YK_NO_CAAM SPL_YK_FIT_PAGE_SCAN SPL_YK_SINGLE_RANK_FIRST"
 )

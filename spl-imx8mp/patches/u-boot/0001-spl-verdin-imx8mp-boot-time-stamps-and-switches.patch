@@ -78,10 +78,10 @@ index 3c759ecc..9fc4b914 100644
  	/*
 diff --git a/arch/arm/mach-imx/imx8m/yk_spl.c b/arch/arm/mach-imx/imx8m/yk_spl.c
 new file mode 100644
-index 00000000..9637bd35
+index 00000000..0dfbf969
 --- /dev/null
 +++ b/arch/arm/mach-imx/imx8m/yk_spl.c
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,271 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * The showcase's boot-time measurement in the Verdin iMX8M Plus SPL: the
@@ -99,6 +99,8 @@ index 00000000..9637bd35
 +#include <asm/io.h>
 +#include <asm/arch/clock.h>
 +#include <asm/arch/imx-regs.h>
++#include <asm/arch/imx8mp_pins.h>
++#include <asm/mach-imx/iomux-v3.h>
 +#include <asm/mach-imx/syscounter.h>
 +#include <linux/string.h>
 +
@@ -202,13 +204,17 @@ index 00000000..9637bd35
 +#if IS_ENABLED(CONFIG_SPL_YK_ENTRY_MARK)
 +
 +/*
-+ * The console UART (UART3 on the Verdin) written without its driver: what
-+ * serial_mxc.c's _mxc_serial_init() and _mxc_serial_setbrg() write, for
-+ * 115200 Bd from the 24 MHz root board_early_init_f() selected
-+ * (init_uart_clk()). Every wait is bounded: this must not be what stops a
-+ * boot. The driver sets the UART up again at the banner.
++ * Verdin UART_1 (the i.MX8MP's UART1), written without a driver: the one
++ * UART the Mallow carrier brings out (its X11 header), where the console
++ * (UART3) is not. Its pads as the Zephyr board's uart1_default has them
++ * (UART1_TXD/RXD in their UART1 function, pull-up, drive x1, slow), its
++ * clock root on the 24 MHz oscillator with the gate open (init_uart_clk(0)),
++ * and the registers serial_mxc.c's _mxc_serial_init() and
++ * _mxc_serial_setbrg() write for 115200 8N1. Set up at the first mark; every
++ * wait is bounded: this must not be what stops a boot. Nothing else in the
++ * SPL or BL31 touches UART1.
 + */
-+#define YK_UART		UART3_BASE_ADDR
++#define YK_UART		UART1_BASE_ADDR
 +#define YK_UTXD		0x40
 +#define YK_UCR1		0x80
 +#define YK_UCR2		0x84
@@ -223,12 +229,22 @@ index 00000000..9637bd35
 +#define YK_UTS_TXFULL	(1U << 4)
 +#define YK_UTS_TXEMPTY	(1U << 6)
 +#define YK_WAIT		200000U
++#define YK_UART1_PAD	(PAD_CTL_PE | PAD_CTL_PUE | PAD_CTL_DSE1 | PAD_CTL_FSEL0)
 +
-+void yk_spl_entry_mark(void)
++static const iomux_v3_cfg_t yk_uart1_pads[] = {
++	MX8MP_PAD_UART1_RXD__UART1_DCE_RX | MUX_PAD_CTRL(YK_UART1_PAD),
++	MX8MP_PAD_UART1_TXD__UART1_DCE_TX | MUX_PAD_CTRL(YK_UART1_PAD),
++};
++
++static u32 yk_uart1_up __section(".data");
++
++static void yk_uart1_setup(void)
 +{
-+	static const char mark[] = "\r\n[yk spl]\r\n";
 +	const ulong u = YK_UART;
 +	u32 n;
++
++	imx_iomux_v3_setup_multiple_pads(yk_uart1_pads, ARRAY_SIZE(yk_uart1_pads));
++	init_uart_clk(0);
 +
 +	writel(0, u + YK_UCR1);
 +	writel(0, u + YK_UCR2);
@@ -246,15 +262,51 @@ index 00000000..9637bd35
 +	writel((1U << 5) | (1U << 14) | (1U << 1) | (1U << 2) | 1U, u + YK_UCR2);
 +	writel(readl(u + YK_UCR3) | (1U << 2), u + YK_UCR3);	/* RXDMUXSEL */
 +	writel(1U, u + YK_UCR1);				/* UARTEN */
++	yk_uart1_up = 1;
++}
 +
-+	for (const char *c = mark; *c; c++) {
-+		for (n = 0; n < YK_WAIT && (readl(u + YK_UTS) & YK_UTS_TXFULL); n++)
-+			;
-+		writel(*c, u + YK_UTXD);
-+	}
-+	for (n = 0; n < YK_WAIT && !(readl(u + YK_UTS) & YK_UTS_TXEMPTY); n++)
++static void yk_uart1_putc(const char c)
++{
++	const ulong u = YK_UART;
++	u32 n;
++
++	if (!yk_uart1_up)
++		yk_uart1_setup();
++	if (c == '\n')
++		yk_uart1_putc('\r');
++	for (n = 0; n < YK_WAIT && (readl(u + YK_UTS) & YK_UTS_TXFULL); n++)
++		;
++	writel(c, u + YK_UTXD);
++}
++
++/* A mark on UART1, waited out: what follows may reset or stop the core. */
++void yk_spl_mark(const char *s)
++{
++	u32 n;
++
++	while (*s)
++		yk_uart1_putc(*s++);
++	for (n = 0; n < YK_WAIT && !(readl(YK_UART + YK_UTS) & YK_UTS_TXEMPTY); n++)
 +		;
 +}
++
++void yk_spl_entry_mark(void)
++{
++	yk_spl_mark("\n[yk spl]\n");
++}
++
++#if IS_ENABLED(CONFIG_SPL_YK_CONSOLE_UART1)
++void yk_spl_console_putc(const char c)
++{
++	yk_uart1_putc(c);
++}
++
++void yk_spl_console_puts(const char *s)
++{
++	while (*s)
++		yk_uart1_putc(*s++);
++}
++#endif
 +
 +#endif /* SPL_YK_ENTRY_MARK */
 +
@@ -302,7 +354,7 @@ index 00000000..9637bd35
 +
 +#endif /* SPL_YK_QUIET */
 diff --git a/arch/arm/mach-imx/spl_imx_romapi.c b/arch/arm/mach-imx/spl_imx_romapi.c
-index b9ff9bb8..70aa1481 100644
+index b9ff9bb8..d0f16f6a 100644
 --- a/arch/arm/mach-imx/spl_imx_romapi.c
 +++ b/arch/arm/mach-imx/spl_imx_romapi.c
 @@ -4,10 +4,13 @@
@@ -319,7 +371,7 @@ index b9ff9bb8..70aa1481 100644
  #include <asm/global_data.h>
  #include <linux/libfdt.h>
  #include <spl.h>
-@@ -130,8 +133,163 @@ struct stream_state {
+@@ -130,8 +133,164 @@ struct stream_state {
  	u8 *base;
  	u8 *end;
  	u32 pagesize;
@@ -428,6 +480,7 @@ index b9ff9bb8..70aa1481 100644
 +	}
 +
 +	gap = src - ss->end;
++	yk_spl_mark("[yk dl]\n");
 +	yk_spl_stamp(YK_SPL_ROM_DL_BEGIN, gap + hd);
 +	if (rom_api_download_image(ss->end, 0, gap + hd) != ROM_API_OKAY) {
 +		printf("Failure download %d\n", gap + hd);
@@ -483,7 +536,7 @@ index b9ff9bb8..70aa1481 100644
  static ulong spl_romapi_read_stream(struct spl_load_info *load, ulong sector,
  			       ulong count, void *buf)
  {
-@@ -140,6 +298,16 @@ static ulong spl_romapi_read_stream(struct spl_load_info *load, ulong sector,
+@@ -140,6 +299,16 @@ static ulong spl_romapi_read_stream(struct spl_load_info *load, ulong sector,
  	u32 bytes;
  	int ret;
  
@@ -500,7 +553,7 @@ index b9ff9bb8..70aa1481 100644
  	if (end > ss->end) {
  		bytes = end - ss->end;
  		bytes += ss->pagesize - 1;
-@@ -147,17 +315,20 @@ static ulong spl_romapi_read_stream(struct spl_load_info *load, ulong sector,
+@@ -147,17 +316,20 @@ static ulong spl_romapi_read_stream(struct spl_load_info *load, ulong sector,
  		bytes *= ss->pagesize;
  
  		debug("downloading another 0x%x bytes\n", bytes);
@@ -521,7 +574,7 @@ index b9ff9bb8..70aa1481 100644
  	return count;
  }
  
-@@ -177,17 +348,29 @@ static ulong spl_ram_load_read(struct spl_load_info *load, ulong sector,
+@@ -177,17 +349,29 @@ static ulong spl_ram_load_read(struct spl_load_info *load, ulong sector,
  	return count;
  }
  
@@ -553,7 +606,7 @@ index b9ff9bb8..70aa1481 100644
  static u8 *search_container_header(u8 *p, int size)
  {
  	int i = 0;
-@@ -252,6 +435,15 @@ static int img_total_size(void *img_hdr)
+@@ -252,6 +436,15 @@ static int img_total_size(void *img_hdr)
  	return 0;
  }
  
@@ -569,7 +622,7 @@ index b9ff9bb8..70aa1481 100644
  static int spl_romapi_load_image_stream(struct spl_image_info *spl_image,
  					struct spl_boot_device *bootdev)
  {
-@@ -288,11 +480,20 @@ static int spl_romapi_load_image_stream(struct spl_image_info *spl_image,
+@@ -288,11 +481,20 @@ static int spl_romapi_load_image_stream(struct spl_image_info *spl_image,
  			break;
  	}
  
@@ -590,7 +643,7 @@ index b9ff9bb8..70aa1481 100644
  	if (p - phdr < img_header_size()) {
  		ret = rom_api_download_image(p, 0, pg);
  
-@@ -326,12 +527,15 @@ static int spl_romapi_load_image_stream(struct spl_image_info *spl_image,
+@@ -326,12 +528,15 @@ static int spl_romapi_load_image_stream(struct spl_image_info *spl_image,
  		}
  	}
  
@@ -606,7 +659,7 @@ index b9ff9bb8..70aa1481 100644
  
  		memset(&load, 0, sizeof(load));
  		spl_set_bl_len(&load, 1);
-@@ -381,6 +585,12 @@ int board_return_to_bootrom(struct spl_image_info *spl_image,
+@@ -381,6 +586,12 @@ int board_return_to_bootrom(struct spl_image_info *spl_image,
  	if (ret != ROM_API_OKAY)
  		goto err;
  
@@ -794,7 +847,7 @@ index 73729a42..81e4a7f3 100644
  	/* DDR initialization */
  	spl_dram_init();
 diff --git a/common/console.c b/common/console.c
-index aa3053bc..9eb23714 100644
+index aa3053bc..1da435b6 100644
 --- a/common/console.c
 +++ b/common/console.c
 @@ -5,6 +5,7 @@
@@ -805,20 +858,22 @@ index aa3053bc..9eb23714 100644
  #include <console.h>
  #include <debug_uart.h>
  #include <display_options.h>
-@@ -693,6 +694,9 @@ void putc(const char c)
+@@ -693,6 +694,10 @@ void putc(const char c)
  	if (!gd)
  		return;
  
++	yk_spl_console_putc(c);
 +	if (yk_spl_quiet_putc(c))
 +		return;
 +
  	console_record_putc(c);
  
  	/* sandbox can send characters to stdout before it has a console */
-@@ -734,6 +738,9 @@ void puts(const char *s)
+@@ -734,6 +739,10 @@ void puts(const char *s)
  	if (!gd)
  		return;
  
++	yk_spl_console_puts(s);
 +	if (yk_spl_quiet_puts(s))
 +		return;
 +
@@ -840,10 +895,10 @@ index 6405374b..55a0e50f 100644
  	bool "Enable TPL"
 diff --git a/common/spl/Kconfig.yk b/common/spl/Kconfig.yk
 new file mode 100644
-index 00000000..06b97313
+index 00000000..bea9d84e
 --- /dev/null
 +++ b/common/spl/Kconfig.yk
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,96 @@
 +# SPDX-License-Identifier: GPL-2.0+
 +#
 +# The showcase's switches for the Verdin iMX8M Plus SPL (spl-imx8mp/ of the
@@ -916,23 +971,32 @@ index 00000000..06b97313
 +	  configuration too, and then runs with one rank.
 +
 +config SPL_YK_ENTRY_MARK
-+	bool "Write a mark to the console UART as the first thing board_init_f() prints"
++	bool "Marks on UART1 at the SPL's start, the direct load and the jump"
 +	help
-+	  Instrumentation for a boot that shows nothing at all: right after
-+	  board_early_init_f() has set the console UART's pins and clock,
-+	  and before the driver model and the banner, the UART is set up by
-+	  hand (115200 8N1, as the driver will set it again) and "[yk spl]"
-+	  is written to it, past SPL_YK_QUIET's buffer. A boot that prints
-+	  the mark and nothing after it got into the SPL and stopped on the
-+	  way to the console; one that prints nothing never ran the SPL's
-+	  board_init_f(). About 1 ms on the wire.
++	  Instrumentation for a boot that shows nothing on the one UART the
++	  Mallow carrier brings out, Verdin UART_1 (the i.MX8MP's UART1; the
++	  console, UART3, is not on that carrier). UART1 is set up by hand
++	  (its pads, clock and 115200 8N1) and three marks are written to it,
++	  past SPL_YK_QUIET's buffer: "[yk spl]" right after
++	  board_early_init_f(), before the driver model and the banner;
++	  "[yk dl]" when the direct load (SPL_YK_DIRECT_LOAD) begins its
++	  first download; "[yk go]" just before the jump to TF-A. Under a
++	  millisecond each on the wire.
++
++config SPL_YK_CONSOLE_UART1
++	bool "Also print the console's output on UART1"
++	depends on SPL_YK_ENTRY_MARK
++	help
++	  Every character the console prints (the banner, the loader's lines)
++	  also goes to UART1, with the marks' own writer, from the first
++	  print on. The console itself (UART3) is unchanged.
 +
 +config SPL_YK_SUPPORT
 +	def_bool SPL_YK_STAMPS || SPL_YK_QUIET || SPL_YK_ENTRY_MARK
 +
 +endmenu
 diff --git a/common/spl/spl.c b/common/spl/spl.c
-index e06bc75d..bb74104b 100644
+index e06bc75d..31c61b68 100644
 --- a/common/spl/spl.c
 +++ b/common/spl/spl.c
 @@ -7,6 +7,7 @@
@@ -952,12 +1016,13 @@ index e06bc75d..bb74104b 100644
  	spl_set_bd();
  
  	if (IS_ENABLED(CONFIG_SPL_SYS_MALLOC)) {
-@@ -816,6 +819,9 @@ void board_init_r(gd_t *dummy1, ulong dummy2)
+@@ -816,6 +819,10 @@ void board_init_r(gd_t *dummy1, ulong dummy2)
  	}
  
  	spl_board_prepare_for_boot();
 +	yk_spl_stamp(YK_SPL_JUMP, (u32)spl_image.entry_point);
 +	yk_spl_publish();
++	yk_spl_mark("[yk go]\n");
 +
  	jump_to_image(&spl_image);
  }
@@ -1002,10 +1067,10 @@ index cd905f95..6d682ce1 100644
  
 diff --git a/include/yk_spl.h b/include/yk_spl.h
 new file mode 100644
-index 00000000..13ff37be
+index 00000000..097e7df2
 --- /dev/null
 +++ b/include/yk_spl.h
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,131 @@
 +/* SPDX-License-Identifier: GPL-2.0+ */
 +/*
 + * The showcase's boot-time switches in the Verdin iMX8M Plus SPL
@@ -1121,8 +1186,19 @@ index 00000000..13ff37be
 +
 +#if defined(CONFIG_SPL_BUILD) && IS_ENABLED(CONFIG_SPL_YK_ENTRY_MARK)
 +void yk_spl_entry_mark(void);
++void yk_spl_mark(const char *s);
 +#else
 +static inline void yk_spl_entry_mark(void) {}
++static inline void yk_spl_mark(const char *s) {}
++#endif
++
++/* SPL_YK_CONSOLE_UART1: what the console prints, also on UART1 */
++#if defined(CONFIG_SPL_BUILD) && IS_ENABLED(CONFIG_SPL_YK_CONSOLE_UART1)
++void yk_spl_console_putc(const char c);
++void yk_spl_console_puts(const char *s);
++#else
++static inline void yk_spl_console_putc(const char c) {}
++static inline void yk_spl_console_puts(const char *s) {}
 +#endif
 +
 +#endif /* __YK_SPL_H */

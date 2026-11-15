@@ -32,7 +32,7 @@ spl-imx8mp/build.sh <作業ディレクトリ> --base <route 3 のブートイ�
 | `-spl-direct.bin` | スタンプ、A、入口の印 | 実機と同じ | A だけを、コンソールを出したまま試す |
 | `-spl-lean.bin` | スタンプ、B、C、D | NOTICE 無し | fast から A を除いたもの |
 
-f3 から、`-spl-fast.bin` と `-spl-direct.bin` は `board_init_f()` の最初に `[yk spl]` を UART に直接書く（入口の印、`SPL_YK_ENTRY_MARK`）。
+f3 から、`-spl-fast.bin` と `-spl-direct.bin` は `[yk spl]`、`[yk dl]`、`[yk go]` の印を UART1（Mallow で外に出ている唯一の UART）に直接書く（`SPL_YK_ENTRY_MARK`）。`-spl-direct.bin` はコンソールの出力も UART1 に写す（`SPL_YK_CONSOLE_UART1`）。
 
 Supervisor のコンソール（`zephyr,console`）が見える配線が要る。
 コンソールが見えなければ、どの起動も「絵が出たかどうか」しか分からず、この文書の目的（時間の内訳）は達成できない。
@@ -231,22 +231,37 @@ vblank の位相はパネルの立ち上げにかかる時間（これまで 62 
 - SPL は `CONFIG_SPL_WATCHDOG`（自動起動、60 秒）でウォッチドッグを動かす。動かすのは `spl_early_init()` の中で、バナーより前である。約 1 分ごとのリセットは、SPL が少なくともそこまで動き、ROM のダウンロードの中で止まった（ROM の中ではウォッチドッグに触らない）ことと矛盾しない。
 - それでも直接ロードには USB でだけ現れる誤りがあった。ROM は USB ではページの大きさを 1 と報告する（U-Boot 上流のコメント）。旧版はペイロードの「最初のページ」として 1 バイトだけを読み、まだ届いていない 15 バイトを印と比べ、ROM に奇数の書き込み先（ストリームバッファの終わり＋1、またはロード先＋1）を渡していた。コピーで読む経路が ROM に渡す書き込み先は、すべて 32 バイト境界にある。f3 では先頭を 1 KiB（ページがそれより大きければ 1 ページ）にした。ホストのモデル（`spl-imx8mp/tests/romstream`、事例 12 から 18）は、旧版で 4 事例が境界の揃わない書き込み先で失敗し、f3 で全事例が通ることを示す。ROM が奇数の書き込み先で止まるかどうかは確かめていない。
 
-f3 の `-spl-direct.bin` と `-spl-fast.bin` は、`board_init_f()` の最初（ピンとクロックの設定の直後、ドライバモデルとバナーより前）に、ドライバを通さずに `[yk spl]` を SPL のコンソールの UART（Verdin の UART3）へ書く（`SPL_YK_ENTRY_MARK`）。
-静かな構成（fast）でもこの行は出る。
+この基板（Mallow）で外に出ている UART は Verdin の UART_1（i.MX8MP の UART1、X11 ヘッダ、1.8 V）だけで、SPL と BL31 が出力する UART3 は見えない。
+そこで f3 の `-spl-direct.bin` と `-spl-fast.bin` は、ドライバを通さずに UART1 を設定し（ピン、クロック、115200 8N1。待ちはすべて上限付き）、次の 3 つの印を UART1 に書く（`SPL_YK_ENTRY_MARK`）。
+静かな構成（fast）でも印は出る。
 
-次の 2 回の RAM からの起動で、次のように決まる。
-SPL のコンソール（UART3）を見ること。
-Supervisor のコンソールを Mallow の UART1 に出す構成では、SPL の行は UART1 には出ない。
+- `[yk spl]`: `board_init_f()` の最初、ピンとクロックの設定の直後で、ドライバモデルとバナーより前。
+- `[yk dl]`: 直接ロードが最初のダウンロードを始める直前（条件が成り立たずにコピーに回るときは出ない）。
+- `[yk go]`: TF-A へ跳ぶ直前。
 
-| 見えるもの | 意味 |
+`-spl-direct.bin` は、さらにコンソールに出す文字をすべて UART1 にも書く（`SPL_YK_CONSOLE_UART1`）。
+バナー、DDR の行、`Find img info`、`direct load: page N` などが UART1 に見える。
+UART3 への出力は変わらない。
+BL31 の行は UART3 だけに出るので見えない。
+`[yk go]` のあと UART1 に次に出るのは Supervisor の行である。
+
+次の 2 回の RAM からの起動で、UART1 だけを見て次のように決まる。
+1 回目の `[YKTL] spl` は Supervisor が UART1 に出す。
+
+| 見えるもの（UART1） | 意味 |
 | --- | --- |
 | `-spl-stamps-f3` の `[YKTL] spl` のヘッダで `page 1` | USB で旧版の誤りを通っていた。f3 の direct が起動すれば、それが原因だった |
 | `page 1024` などページの大きさが 1 でない | 旧版の誤りは USB でも通っていなかった。原因は別にある |
-| `-spl-direct-f3` で `[yk spl]` も出ない | ROM が SPL を起動していない |
+| `-spl-direct-f3` で何も出ない | ROM が SPL を起動していない（または `board_init_f()` まで進んでいない） |
 | `[yk spl]` だけで、バナーが出ない | SPL は動いたが、ドライバモデルかコンソールの初期化で止まった |
 | バナーと DDR の行が出て、`Find img info` が出ない | FIT を探すストリームで止まった（`uuu` の 7% の読み方と合う）。直接ロードの前である |
-| `direct load: page ...` が出て止まる | 直接ロードのダウンロードで止まった |
+| `Find img info` は出たが `[yk dl]` が出ない | FIT のヘッダは読めたが、直接ロードに入る前に止まったか、条件が成り立たずにコピーに回ってそこで止まった |
+| `[yk dl]` が出て、`direct load: page N` が出ない | ペイロードの先頭（1 KiB）までのダウンロードで止まったか、先頭が印と違ってコピーに回り、そこで止まった |
+| `direct load: page N` が出て、`[yk go]` が出ない | 直接ロードの残りのダウンロード、または BL31 と devicetree の読み込みで止まった |
+| `[yk go]` が出て、Supervisor の行が出ない | SPL は終わり、TF-A 以降で止まった |
 | 起動して絵が出る | f3 の修正で起動した |
+
+fast（静かな構成）では、バナー以降の行は出ず、印だけで同じ区別をする。
 
 ### eMMC での直接ロードの予測
 
@@ -265,7 +280,7 @@ fast（lean に直接ロードを足したもの）では、loader の最初の�
 | 回 | 起動の方法 | イメージ | 決めること | 予測（未測定） |
 | --- | --- | --- | --- | --- |
 | 1 | RAM | `boot1-showcase-route3-f3-spl-stamps.bin` | USB で ROM が報告するページの大きさ（`page`）。f3 の Supervisor でパネルより先にできた絵がすぐに出るか | 起動する。`page` は 1（上流のコメントによる）。`latched` は panel `on` から 1 周期と約 2 ms 以内 |
-| 2 | RAM | `boot1-showcase-route3-f3-spl-direct.bin` | 直接ロードが USB で起動しない理由（上の表） | `[yk spl]` が出る。1 回目が `page 1` なら起動する |
+| 2 | RAM | `boot1-showcase-route3-f3-spl-direct.bin` | 直接ロードが USB で起動しない理由（上の表、UART1） | `[yk spl]` とバナーが UART1 に出る。1 回目が `page 1` なら `[yk dl]`、`direct load: page 1`、`[yk go]` と続いて起動する |
 | 3 | eMMC（boot1） | `boot1-showcase-route3-f3-spl-lean.bin` | f3 の Supervisor の効果を eMMC で、2026-11-15 と同じ条件で測る | `latched` が約 543.8 ms（vblank の位相が同じなら） |
 | 4 | eMMC（boot1） | `boot1-showcase-route3-f3-spl-fast.bin` | 直接ロードの eMMC での効果 | `direct:1`。loader の最初のスタンプが約 77 ms 早まる |
 
@@ -275,9 +290,9 @@ fast（lean に直接ロードを足したもの）では、loader の最初の�
 | イメージ | sha256（先頭 16 桁） | ROM が読む長さ |
 | --- | --- | --- |
 | `boot1-showcase-route3-f3-spl-stamps.bin` | `9d12527b722253ce` | 0x2a000 |
-| `boot1-showcase-route3-f3-spl-direct.bin` | `7d88b682766b0ea6` | 0x2a000 |
+| `boot1-showcase-route3-f3-spl-direct.bin` | `b4c8f892957c58b0` | 0x2a000 |
 | `boot1-showcase-route3-f3-spl-lean.bin` | `d9ca5f120b5de243` | 0x2a000 |
-| `boot1-showcase-route3-f3-spl-fast.bin` | `2676542dcbcfbc9b` | 0x2b000 |
+| `boot1-showcase-route3-f3-spl-fast.bin` | `08644bde43e5c14e` | 0x2b000 |
 
 2 回目が起動しなかった場合でも、3 回目と 4 回目は行う（eMMC の経路は USB の結果に依存しない）。
 4 回目で `direct:3` や `direct:2` が出た場合の意味は、上の「予測と違ったときの意味」の表のとおりである。
