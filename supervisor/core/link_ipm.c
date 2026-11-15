@@ -186,30 +186,38 @@ int platform_link_ecg_read(uint32_t *cursor, struct cluster_ecg_block *out)
 
 int platform_link_init(void)
 {
+#if defined(CONFIG_MCUI_LIBC_FAST_MEM)
 	uint8_t *base = NULL;
 
 	/*
 	 * The rings are memory (DDR both cores see), copied into and out of
-	 * with memcpy (shm_link.h). Normal non-cacheable, as the R5F's DDR
-	 * image is mapped in r5_boot.c and the M7's window in link_ring.c:
-	 * neither core flushes for the other, and an access need not be
-	 * aligned. Mapped as Device memory (K_MEM_CACHE_NONE, which this was)
-	 * an unaligned access is an alignment fault, and the C library's
-	 * fast memcpy (CONFIG_MCUI_LIBC_FAST_MEM) reads and writes that way:
-	 * 16 bytes at the end of a 20-byte payload, for one. The routines the
-	 * image had before only ever made aligned accesses to the
-	 * destination, which is why Device memory worked.
+	 * with memcpy (shm_link.h). With the C library's fast memcpy
+	 * (CONFIG_MCUI_LIBC_FAST_MEM) they are mapped Normal non-cacheable,
+	 * as the R5F's DDR image is mapped in r5_boot.c and the M7's window in
+	 * link_ring.c: neither core flushes for the other, and an access need
+	 * not be aligned. Mapped as Device memory an unaligned access is an
+	 * alignment fault, and the fast memcpy reads and writes that way: 16
+	 * bytes at the end of a 20-byte payload, for one.
+	 *
+	 * NOT RUN ON THE BOARD: this mapping has never run on an AM62P, which
+	 * is why the option is off there by default (core/Kconfig).
 	 */
-#ifdef K_MEM_ARM_NORMAL_NC
 	k_mem_map_phys_bare(&base, SHM_BASE, SHM_SIZE, K_MEM_ARM_NORMAL_NC | K_MEM_PERM_RW);
-#else
-	device_map((mm_reg_t *)&base, SHM_BASE, SHM_SIZE, K_MEM_CACHE_NONE);
-#endif
 	if (base == NULL) {
 		LOG_ERR("the shared memory 0x%lx+0x%lx did not map (KERNEL_VM_SIZE?)",
 			(unsigned long)SHM_BASE, (unsigned long)SHM_SIZE);
 		return -ENOMEM;
 	}
+#else
+	uint8_t *base;
+
+	/*
+	 * Device memory, as the board has run it. The routines the link picks
+	 * without CONFIG_MCUI_LIBC_FAST_MEM only ever make aligned accesses to
+	 * the destination, which this mapping requires.
+	 */
+	device_map((mm_reg_t *)&base, SHM_BASE, SHM_SIZE, K_MEM_CACHE_NONE);
+#endif
 	tx_ring = (struct shm_ring *)(base + SHM_A53_TO_R5F_OFFSET);
 	rx_ring = (struct shm_ring *)(base + SHM_R5F_TO_A53_OFFSET);
 	shm_ring_init(tx_ring);

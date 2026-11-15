@@ -382,6 +382,10 @@ config MCUI_SHELL
 
 config MCUI_LIBC_FAST_MEM
 	bool "memcpy, memmove and memset from the speed build of the C library"
+	# The AM62P keeps the routines it has run with until its shared memory
+	# mapped Normal non-cacheable (link_ipm.c, which this option selects)
+	# has run on the board.
+	default n if SOC_SERIES_AM62PX
 	default y
 	depends on ARM64 && PICOLIBC_USE_TOOLCHAIN
 	help
@@ -413,8 +417,13 @@ config MCUI_LIBC_FAST_MEM
 	  wrong on memory mapped as Device memory (K_MEM_CACHE_NONE), where
 	  an unaligned access is an alignment fault: nothing copied with them
 	  may be mapped that way (registers go through sys_read/sys_write;
-	  the shared memory of link_ipm.c is mapped Normal non-cacheable for
-	  this reason). n: the routines the link picks by itself.
+	  with this option the shared memory of link_ipm.c is mapped Normal
+	  non-cacheable for this reason, and as Device memory without it). n:
+	  the routines the link picks by itself.
+
+	  Default n on the AM62P: the Normal non-cacheable mapping of its
+	  shared memory has not run on the board yet, and without the option
+	  that image is the one that has.
 
 module = MCUI
 module-str = mcui
