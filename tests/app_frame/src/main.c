@@ -519,8 +519,8 @@ ZTEST(app_frame, test_the_blocks_the_scripts_address_by_number)
 	/* status.sh reads the block as a flat run of words and names them in
 	 * order, so how many there are is part of that interface too.
 	 */
-	zassert_equal(sizeof(struct m7_status) / 4u, 72u,
-		      "scripts/status.sh has STATUS_WORDS=72 and 72 names");
+	zassert_equal(sizeof(struct m7_status) / 4u, 76u,
+		      "scripts/status.sh has STATUS_WORDS=76 and 76 names");
 	/* Addressed by number from two board scripts that cannot be recompiled
 	 * against this header: route3_boot.sh reports it and
 	 * install_route3.sh refuses an install when it does not match the

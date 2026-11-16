@@ -14,7 +14,7 @@ set -e
 MCUI_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 HOST=${HOST:-${BOARD_HOST:?set BOARD_HOST=torizon@<board>}}
 STATUS_ADDR=0x81000000
-STATUS_WORDS=72
+STATUS_WORDS=76
 : "${BOARD_PW:?set BOARD_PW to the board sudo password}"
 
 raw=$(printf '%s\n' "$BOARD_PW" | ssh -o BatchMode=yes "$HOST" \
@@ -38,7 +38,7 @@ BEGIN {
 	      "fatal_hfsr fatal_mmfar fatal_bfar latch_timeouts latch_max_us " \
 	      "boot_mark page_addr bg_addr bg_state bg_render_us bg_checksum " \
 	      "vehicle_gen ui_errors ui_alloc_fail ui_alloc_size sample_ticks " \
-	      "sample_pc", name, " ")
+	      "sample_pc touch_seq touch_down touch_x touch_y", name, " ")
 	# enum app_frame_verdict, platform/fw_imx8mp/src/app_frame.h
 	split("no-ring no-frame A53-gone torn bad-geometry bad-address stale ok old-producer", verdict, " ")
 	# CLUSTER_BG_*, include/cluster/frame_ring.h
