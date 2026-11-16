@@ -36,8 +36,10 @@
  *               field table). The scene, the patient's values and
  *               input_gen are not in the page and are reported absent.
  *   ECG_BLOCK   no counterpart: platform_link_ecg_read() never has a block.
- *   TOUCH       no counterpart: the touch controller is the M7's and it
- *               sends no events.
+ *   TOUCH       the M7 reads the controller and records each press and
+ *               release in its status block (version 11); the poll thread
+ *               hands them to display_push_touch() as link_ipm.c does the
+ *               R5F's messages (link_ring_core.c, link_ring_core_touch).
  *   VSYNC       a change of the ring's `shown`: the M7 writes it when its
  *               flip to a frame of ours has latched, so each change is one
  *               panel vsync with a newer frame on it. Seen by the poll thread
@@ -184,6 +186,8 @@ static void poll_thread_fn(void *a, void *b, void *c)
 #endif
 		const enum link_ring_state state = L.state;
 		const uint32_t shown = L.shown;
+		struct link_ring_touch touch;
+		const bool have_touch = link_ring_core_touch(&L, &touch);
 
 		k_spin_unlock(&lock, key);
 #if defined(CONFIG_MCUI_M7_BOOT)
@@ -201,6 +205,11 @@ static void poll_thread_fn(void *a, void *b, void *c)
 		}
 		if ((ev & LINK_RING_EV_VSYNC) != 0u) {
 			display_vsync_notify(shown);
+		}
+		if (have_touch) {
+			display_push_touch(touch.down ? CLUSTER_INPUT_TOUCH_DOWN
+						      : CLUSTER_INPUT_TOUCH_UP,
+					   touch.x, touch.y);
 		}
 		k_sleep(K_USEC(CONFIG_MCUI_LINK_RING_POLL_US));
 	}

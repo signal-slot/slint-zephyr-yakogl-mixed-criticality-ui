@@ -1186,3 +1186,56 @@ ZTEST(link_ring, test_an_open_gate_holds_nothing)
 }
 
 ZTEST_SUITE(link_ring, NULL, NULL, setup, NULL, NULL);
+
+/* ------------------------------------------------------------- the touch */
+
+/* What the M7's touch_publish() does: the state first, the number last. */
+static void m7_touch(bool down, int32_t x, int32_t y)
+{
+	volatile struct m7_status *s = STATUS;
+
+	s->touch_x = x;
+	s->touch_y = y;
+	s->touch_down = down ? 1u : 0u;
+	s->touch_seq++;
+}
+
+ZTEST(link_ring, test_the_m7s_touch_edges_are_handed_on_once_each)
+{
+	struct link_ring_touch t;
+
+	zassert_false(link_ring_core_touch(&L, &t), "no M7: no touch");
+	m7_comes_up();
+	zassert_false(link_ring_core_touch(&L, &t), "an M7 nobody touched");
+
+	m7_touch(true, 612, 377);
+	zassert_true(link_ring_core_touch(&L, &t), "a press");
+	zassert_true(t.down);
+	zassert_equal(t.x, 612);
+	zassert_equal(t.y, 377);
+	zassert_false(link_ring_core_touch(&L, &t), "and only once");
+
+	m7_touch(false, 615, 380);
+	zassert_true(link_ring_core_touch(&L, &t), "the release");
+	zassert_false(t.down);
+	zassert_equal(t.x, 615);
+
+	/* A press and a release between two looks: nothing changed. */
+	m7_touch(true, 10, 20);
+	m7_touch(false, 10, 20);
+	zassert_false(link_ring_core_touch(&L, &t), "no edge back to the same state");
+
+	m7_touch(true, 30, 40);
+	zassert_true(link_ring_core_touch(&L, &t));
+	zassert_true(t.down);
+}
+
+ZTEST(link_ring, test_an_m7_without_touch_fields_gives_no_touch)
+{
+	struct link_ring_touch t;
+
+	m7_comes_up();
+	STATUS->version = M7_STATUS_WITH_TOUCH - 1u;
+	m7_touch(true, 1, 2);
+	zassert_false(link_ring_core_touch(&L, &t), "version 10 has no touch fields");
+}

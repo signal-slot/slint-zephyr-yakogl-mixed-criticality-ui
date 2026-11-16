@@ -39,11 +39,17 @@ static atomic_t touch_seen;
 static atomic_t last_touch_ms;
 static atomic_t raw_release_ms;
 static atomic_t bounces;
+static atomic_t pos_x, pos_y;
 
 static void on_input(struct input_event *evt, void *user_data)
 {
 	ARG_UNUSED(user_data);
 	atomic_inc(&events);
+	if (evt->type == INPUT_EV_ABS && evt->code == INPUT_ABS_X) {
+		atomic_set(&pos_x, evt->value);
+	} else if (evt->type == INPUT_EV_ABS && evt->code == INPUT_ABS_Y) {
+		atomic_set(&pos_y, evt->value);
+	}
 	if (evt->type == INPUT_EV_KEY && evt->code == INPUT_BTN_TOUCH) {
 		const uint32_t now = k_uptime_get_32();
 		const bool down = evt->value != 0;
@@ -186,6 +192,12 @@ bool touch_m7_pressed(void)
 	}
 	return atomic_get(&touch_seen) &&
 	       k_uptime_get_32() - (uint32_t)atomic_get(&last_touch_ms) < TOUCH_RELEASE_MS;
+}
+
+void touch_m7_pos(int32_t *x, int32_t *y)
+{
+	*x = (int32_t)atomic_get(&pos_x);
+	*y = (int32_t)atomic_get(&pos_y);
 }
 
 uint32_t touch_m7_edges(void)

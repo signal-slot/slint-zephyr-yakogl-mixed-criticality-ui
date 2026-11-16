@@ -8,6 +8,8 @@
 int touch_m7_start(void);
 /* The last INPUT_BTN_TOUCH value: a finger is on the screen. */
 bool touch_m7_pressed(void);
+/* The last position the controller reported (INPUT_ABS_X/Y). */
+void touch_m7_pos(int32_t *x, int32_t *y);
 /* Press/release transitions seen so far. */
 uint32_t touch_m7_edges(void);
 /* touch_m7_start()'s result: 1 before it ran, else 0 or -errno. */

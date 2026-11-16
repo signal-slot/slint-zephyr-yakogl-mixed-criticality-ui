@@ -172,8 +172,11 @@ int display_m7_init(bool direct_mode)
 	fw_display_slint_reused_buffer(!direct);
 	/* the route-3 cluster's own background is flat: the same without it */
 	fw_display_slint_flat_background(true);
-	/* and the route-3 cluster draws its own fuel gauge (cluster.slint) */
-	fw_display_slint_app_draws_fuel(true);
+	/* The fuel gauge's segments and litres are this layer's, as they are
+	 * the R5F's on the AM62P: the Supervisor's rich UI draws only the
+	 * frame and the pump icon (supervisor/rich_ui/ui/cluster.slint,
+	 * app-draws-fuel off). yakogl's route-3 example drew them itself. */
+	fw_display_slint_app_draws_fuel(false);
 	LOG_INF("safety layer %ux%u, %s", SAFETY_W, SAFETY_H,
 		direct ? "drawn into the two scan-out buffers" : "one overlay buffer");
 	return 0;

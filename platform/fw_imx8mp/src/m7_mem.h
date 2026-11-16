@@ -158,7 +158,7 @@
 
 /* 'SAF7' little-endian: the first word a reader from Linux checks. */
 #define M7_STATUS_MAGIC 0x37464153u
-#define M7_STATUS_VERSION 10u
+#define M7_STATUS_VERSION 11u
 
 /*
  * Written by the M7 only, read from Linux with
@@ -333,7 +333,19 @@ struct m7_status {
 				 * the whole core does */
 	uint32_t sample_pc;     /* the PC the timer interrupted, from the
 				 * thread's stacked frame: where main was */
+	/* --- the display's touch, from src/touch_m7.c (version 11) --- */
+	uint32_t touch_seq;     /* +1 per press and per release, written after
+				 * the three below: a reader that sees it move
+				 * reads them and has the state of that edge
+				 * (supervisor/core/link_ring.c) */
+	uint32_t touch_down;    /* 1 while a finger is on the screen (a release
+				 * counts after TOUCH_RELEASE_MS without one) */
+	int32_t touch_x;        /* where, as the controller reports it */
+	int32_t touch_y;
 };
+
+/* The first version with the touch fields. */
+#define M7_STATUS_WITH_TOUCH 11u
 
 #define M7_BOOT_MPU_ENTER  0x00000001u /* reached m7_mpu_init() */
 #define M7_BOOT_MPU_DONE   0x00000002u /* MPU regions set, caches on */

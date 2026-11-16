@@ -26,6 +26,7 @@
  */
 
 #include <zephyr/kernel.h>
+#include <zephyr/sys/barrier.h>
 #include <zephyr/logging/log.h>
 #include <string.h>
 #include <mcui/platform_core.h>
@@ -621,6 +622,33 @@ static bool panel_show(uint32_t phys)
 	return true;
 }
 
+#if defined(CONFIG_MCUI_M7_TOUCH)
+/*
+ * The touch for the Supervisor (supervisor/core/link_ring.c), which on the
+ * AM62P gets it from the R5F as CLUSTER_IPC_TOUCH: each press and release
+ * goes into the status block, position and state first and the sequence
+ * number last, so a reader that sees the number move reads that edge.
+ */
+static void touch_publish(void)
+{
+	static bool last;
+	volatile struct m7_status *s = M7_STATUS;
+	const bool down = touch_m7_pressed();
+	int32_t x, y;
+
+	if (down == last) {
+		return;
+	}
+	last = down;
+	touch_m7_pos(&x, &y);
+	s->touch_x = x;
+	s->touch_y = y;
+	s->touch_down = down ? 1u : 0u;
+	barrier_dmem_fence_full();
+	s->touch_seq++;
+}
+#endif
+
 /*
  * The older path through the M7's own scan-out buffers, kept for two jobs:
  * there is no usable A53 frame to blend into, or M7_CONTROL->inplace is off
@@ -986,6 +1014,9 @@ int main(void)
 		M7_STATUS->speed_x10 = (uint32_t)plat.snap.sensors[CLUSTER_SENSOR_SPEED_KMH_X10].value;
 		M7_STATUS->gear = (uint32_t)plat.snap.sensors[CLUSTER_SENSOR_GEAR].value;
 		M7_STATUS->fuel_ml = (uint32_t)plat.fuel_ml;
+#if defined(CONFIG_MCUI_M7_TOUCH)
+		touch_publish();
+#endif
 
 		/*
 		 * What is underneath, decided before anything else -- because

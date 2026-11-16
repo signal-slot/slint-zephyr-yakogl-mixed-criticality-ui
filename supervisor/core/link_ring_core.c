@@ -18,6 +18,7 @@
 
 #include "link_ring_core.h"
 #include "m7_mem.h"
+#include <zephyr/sys/barrier.h>
 
 _Static_assert(LINK_RING_BUFS == M7_FB_A53_COUNT, "the ring's buffers are the M7 map's");
 _Static_assert(M7_PAGE_ADDR == M7_RING_ADDR + CLUSTER_M7_PAGE_OFFSET,
@@ -494,4 +495,36 @@ uint32_t link_ring_core_m7_verdict(const struct link_ring *lr)
 	const volatile struct m7_status *st = status_of(lr);
 
 	return st->magic == M7_STATUS_MAGIC ? st->ring_verdict : 0u;
+}
+
+bool link_ring_core_touch(struct link_ring *lr, struct link_ring_touch *out)
+{
+	const volatile struct m7_status *st = (const volatile struct m7_status *)lr->status;
+	uint32_t seq;
+	struct link_ring_touch t;
+
+	if (st == NULL || st->magic != M7_STATUS_MAGIC || st->version < M7_STATUS_WITH_TOUCH) {
+		return false;
+	}
+	seq = st->touch_seq;
+	if (seq == lr->touch_seq) {
+		return false;
+	}
+	/* The M7 writes the state first and the number last: read in the
+	 * other order, and a number that moved meanwhile means try again. */
+	barrier_dmem_fence_full();
+	t.down = st->touch_down != 0u;
+	t.x = st->touch_x;
+	t.y = st->touch_y;
+	barrier_dmem_fence_full();
+	if (st->touch_seq != seq) {
+		return false;
+	}
+	lr->touch_seq = seq;
+	if (t.down == lr->touch_down) {
+		return false;
+	}
+	lr->touch_down = t.down;
+	*out = t;
+	return true;
 }

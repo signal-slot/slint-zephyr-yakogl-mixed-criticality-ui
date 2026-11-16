@@ -142,7 +142,18 @@ struct link_ring {
 	struct cluster_vehicle_state vehicle;
 	bool vehicle_valid;
 
+	/* the M7's touch edges (its status block, version 11) */
+	uint32_t touch_seq;      /* the M7's touch_seq as last taken */
+	bool touch_down;         /* the state last handed on */
+
 	struct link_ring_stats stats;
+};
+
+/* One touch edge from the M7: a press or a release, and where. */
+struct link_ring_touch {
+	bool down;
+	int32_t x;
+	int32_t y;
 };
 
 /*
@@ -260,5 +271,16 @@ const char *link_ring_state_str(enum link_ring_state s);
 /* The M7's verdict on the ring as it last wrote it to its status block (enum
  * app_frame_verdict), for the same two readers; 0 when no M7 is there. */
 uint32_t link_ring_core_m7_verdict(const struct link_ring *lr);
+
+/*
+ * The touch, which on this SoC the M7 reads (platform/fw_imx8mp/src/
+ * touch_m7.c) and leaves in its status block. True with the edge in `out`
+ * when the M7 has recorded a change of state since the last call; false when
+ * nothing changed, the M7 is not there or is older than version 11, or the
+ * M7 was writing just then (the next call takes it). An edge that brings
+ * back the state last handed on (a press and a release between two calls,
+ * or an M7 that started again) is not reported.
+ */
+bool link_ring_core_touch(struct link_ring *lr, struct link_ring_touch *out);
 
 #endif /* MCUI_LINK_RING_CORE_H_ */
