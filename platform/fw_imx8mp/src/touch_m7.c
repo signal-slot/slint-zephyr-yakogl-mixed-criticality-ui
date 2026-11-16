@@ -13,6 +13,9 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/sys/sys_io.h>
 #include <cmsis_core.h>
+#include <zephyr/drivers/i2c.h>
+#include <zephyr/sys/byteorder.h>
+#include "m7_mem.h"
 #include "touch_m7.h"
 
 #define TOUCH_NODE DT_NODELABEL(touch)
@@ -35,14 +38,19 @@ static int bus_rc = 1, dev_rc = 1;
 #define TOUCH_RELEASE_MS 60u
 
 /*
- * A held finger is reported about 60 times a second, each report a touched
- * INPUT_BTN_TOUCH. When the reports stop and the driver never delivered the
- * "not touched" one (its interrupt is an edge; one lost edge loses the
- * report), the finger is taken as gone after this long without a report,
- * as the R5F's polling does on the AM62P. 2026-11-16 board run: the rich UI
- * came back only about 50 s after the release, at the next touch.
+ * Polled, as the R5F polls the same controller on the AM62P
+ * (platform/fw/src/display_hw.c, fw_touch_poll): the 8-byte report read
+ * every TOUCH_POLL_MS once the controller is up, its interrupt switched off.
+ * Board run 2026-11-16 with the driver's interrupt-driven reports: a release
+ * went unreported for about 50 s (its report comes on one INT edge), and a
+ * held finger does not report continuously (a 200 ms "no report means
+ * released" rule restarted the rich UI several times under a held finger).
+ * The poll reads the state itself, so neither can happen.
  */
-#define TOUCH_STALE_MS 200u
+#define TOUCH_POLL_MS 30u
+#define ILI_IS_TOUCHED 0x40u
+static atomic_t poll_down;   /* the polled state: a finger is on the screen */
+static atomic_t polls, poll_errors;
 
 static atomic_t raw_pressed;
 static atomic_t touch_seen;
@@ -106,6 +114,54 @@ static void diag_pend(const char *when);
 #define diag_regs() do { } while (0)
 #define diag_raw(w, a) do { } while (0)
 #endif
+
+/*
+ * The controller's report, read every TOUCH_POLL_MS on this thread: byte 1
+ * bit 6 is "touched", bytes 2..5 x and y (little-endian), as the R5F reads
+ * it. A touch outside the panel is junk from a controller still starting; a
+ * press counts only when two polls in a row (60 ms) see it, a release at
+ * once.
+ */
+static void poll_loop(void)
+{
+	const struct i2c_dt_spec bus = I2C_DT_SPEC_GET(TOUCH_NODE);
+	unsigned int down_polls = 0;
+	bool down = false;
+
+	for (;;) {
+		uint8_t buf[8];
+
+		k_msleep(TOUCH_POLL_MS);
+		atomic_inc(&polls);
+		if (i2c_read_dt(&bus, buf, sizeof(buf)) < 0) {
+			atomic_inc(&poll_errors);
+			continue;
+		}
+		const bool now_down = (buf[1] & ILI_IS_TOUCHED) != 0u;
+		const uint16_t x = sys_get_le16(&buf[2]);
+		const uint16_t y = sys_get_le16(&buf[4]);
+
+		if (now_down && (x >= M7_FB_W || y >= M7_FB_H)) {
+			down_polls = 0;
+			continue;
+		}
+		if (now_down && !down && ++down_polls < 2u) {
+			continue;
+		}
+		if (!now_down) {
+			down_polls = 0;
+		}
+		if (now_down) {
+			atomic_set(&pos_x, x);
+			atomic_set(&pos_y, y);
+		}
+		if (now_down != down) {
+			down = now_down;
+			atomic_inc(&edges);
+			atomic_set(&poll_down, down ? 1 : 0);
+		}
+	}
+}
 
 /*
  * The controller's reset, before the driver: Zephyr's ili2132a init asserts
@@ -187,25 +243,23 @@ static void start_thread(void *a, void *b, void *c)
 		 */
 		const struct gpio_dt_spec irq = GPIO_DT_SPEC_GET(TOUCH_NODE, irq_gpios);
 
-		rc = gpio_pin_interrupt_configure_dt(&irq, GPIO_INT_EDGE_RISING);
+		/* Polled below: the driver's interrupt-driven reads are off,
+		 * so the bus has one reader. */
+		rc = gpio_pin_interrupt_configure_dt(&irq, GPIO_INT_DISABLE);
 	}
 	k_msleep(300);
 	diag_probe("after the driver's init and 300 ms");
 	start_rc = rc;
+	if (rc != 0) {
+		return;
+	}
+	poll_loop();
 }
 K_THREAD_DEFINE(touch_start, 2048, start_thread, NULL, NULL, NULL, 12, 0, 0);
 
 bool touch_m7_pressed(void)
 {
-	const uint32_t since = k_uptime_get_32() - (uint32_t)atomic_get(&last_touch_ms);
-
-	if (!atomic_get(&touch_seen)) {
-		return false;
-	}
-	if (atomic_get(&raw_pressed)) {
-		return since < TOUCH_STALE_MS;
-	}
-	return since < TOUCH_RELEASE_MS;
+	return atomic_get(&poll_down) != 0;
 }
 
 void touch_m7_pos(int32_t *x, int32_t *y)
