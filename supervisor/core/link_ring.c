@@ -327,9 +327,11 @@ void platform_link_ring_describe(char *buf, size_t len)
 	}
 	snprintf(buf, len,
 		 "link: frame ring, %s: published=%u (hide=%u) dropped=%u (refused=%u ring-not-ours=%u) "
-		 "shown=%u vsyncs=%u unknown-shown=%u m7-lost=%u beats=%u m7-verdict=%u",
+		 "shown=%u vsyncs=%u unknown-shown=%u m7-lost=%u beats=%u m7-verdict=%u "
+		 "touch-edges=%u touch=%s",
 		 link_ring_state_str(state), s.published, s.hidden, s.dropped, s.refused, s.foreign,
-		 shown, s.vsyncs, s.shown_unknown, s.m7_lost, s.beats, verdict);
+		 shown, s.vsyncs, s.shown_unknown, s.m7_lost, s.beats, verdict,
+		 L.touch_seq, L.touch_down ? "down" : "up");
 }
 
 int platform_link_init(void)

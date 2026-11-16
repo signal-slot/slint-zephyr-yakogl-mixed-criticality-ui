@@ -34,6 +34,16 @@ static int bus_rc = 1, dev_rc = 1;
  */
 #define TOUCH_RELEASE_MS 60u
 
+/*
+ * A held finger is reported about 60 times a second, each report a touched
+ * INPUT_BTN_TOUCH. When the reports stop and the driver never delivered the
+ * "not touched" one (its interrupt is an edge; one lost edge loses the
+ * report), the finger is taken as gone after this long without a report,
+ * as the R5F's polling does on the AM62P. 2026-11-16 board run: the rich UI
+ * came back only about 50 s after the release, at the next touch.
+ */
+#define TOUCH_STALE_MS 200u
+
 static atomic_t raw_pressed;
 static atomic_t touch_seen;
 static atomic_t last_touch_ms;
@@ -187,11 +197,15 @@ K_THREAD_DEFINE(touch_start, 2048, start_thread, NULL, NULL, NULL, 12, 0, 0);
 
 bool touch_m7_pressed(void)
 {
-	if (atomic_get(&raw_pressed)) {
-		return true;
+	const uint32_t since = k_uptime_get_32() - (uint32_t)atomic_get(&last_touch_ms);
+
+	if (!atomic_get(&touch_seen)) {
+		return false;
 	}
-	return atomic_get(&touch_seen) &&
-	       k_uptime_get_32() - (uint32_t)atomic_get(&last_touch_ms) < TOUCH_RELEASE_MS;
+	if (atomic_get(&raw_pressed)) {
+		return since < TOUCH_STALE_MS;
+	}
+	return since < TOUCH_RELEASE_MS;
 }
 
 void touch_m7_pos(int32_t *x, int32_t *y)
