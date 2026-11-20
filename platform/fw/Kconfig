@@ -70,13 +70,19 @@ config MCUI_FW_SLINT_HEAP_KB
 	  Static arena in DDR for the item tree, the text layout and the
 	  renderer's dirty-region state (platform/fw/src/display_slint.c).
 
+DT_CHOSEN_ZEPHYR_IPC := zephyr,ipc
+
 config MCUI_FW_RPROC_MBOX
 	bool "Answer Linux remoteproc mailbox requests (shutdown ack, echo)"
 	default y
 	depends on MBOX && !MCUI_FW_LINK_IPM
+	depends on $(dt_chosen_enabled,$(DT_CHOSEN_ZEPHYR_IPC))
 	help
 	  Needed when the firmware is loaded by the Linux k3_r5 remoteproc
 	  driver: without RP_MBOX_SHUTDOWN_ACK the core cannot be stopped.
+	  The mailbox is the board's chosen zephyr,ipc node.  MBOX alone is
+	  not enough: on the i.MX 95 it is there for SCMI to the System
+	  Manager, and no remoteproc mailbox is chosen.
 
 config MCUI_FW_BRINGUP_DIAG
 	bool "Log timer/VIM/TISCI diagnostics at boot (hardware bring-up)"

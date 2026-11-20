@@ -20,6 +20,9 @@ Third-party components:
   this repository: sbl/fetch.sh downloads them (sbl/deps.lock)
 - platform/fw_imx8mp/dts/mcui-imx8mp_hmp_overlay.dts: derived from
   Toradex's verdin-imx8mp_hmp_overlay, GPL-2.0-only OR MIT
+- boards/toradex/verdin_imx95/verdin_imx95_mimx9596_m7{.dts,-pinctrl.dtsi,_defconfig}:
+  derived from Zephyr's boards/nxp/imx95_evk M7 files (zephyr af17c0c8aa2a),
+  Copyright 2024-2026 NXP, Apache-2.0
 
 Images:
 - supervisor/rich_ui/ui/assets/slint-logo.png, include/mcui/slint_logo.h: the

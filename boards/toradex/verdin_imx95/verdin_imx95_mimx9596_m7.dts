@@ -1,0 +1,57 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ * SPDX-FileCopyrightText: 2024-2026 NXP
+ * SPDX-FileCopyrightText: 2026 Signal Slot Inc.
+ *
+ * Toradex Verdin iMX95, Cortex-M7: host of the Platform Firmware (the safety
+ * layer). The image runs from the M7's TCM, as Zephyr's imx95_evk/mimx9596/m7
+ * (ITCM 0x0, DTCM 0x20000000, 256 KiB each).
+ *
+ * Console: Verdin UART_4 = LPUART2 (SODIMM 151/153), which Toradex intends
+ * for the M7 (mainline Linux imx95-verdin.dtsi; Toradex's overlay
+ * verdin-imx95_reserve-cm7-uart keeps Linux off it). The A55's console is
+ * UART_3 = LPUART1.
+ *
+ * Clocks, power and pins go through the System Manager (SCMI over MU5, in the
+ * SoC dtsi). Every peripheral and pad used here has to be granted to the M7's
+ * logical machine in the System Manager's configuration; that is not checked
+ * on a board yet (docs/imx95-pre-study.md).
+ *
+ * Not here yet: the display (DPU, DSI or LVDS), the link to the A55 (MU7 and
+ * shared memory), the demo inputs.
+ */
+
+/dts-v1/;
+
+#include <nxp/imx/nxp_imx95_m7.dtsi>
+#include "verdin_imx95_mimx9596_m7-pinctrl.dtsi"
+
+/ {
+	model = "Toradex Verdin iMX95 Cortex-M7";
+	compatible = "toradex,verdin_imx95";
+
+	aliases {
+		watchdog0 = &wdog5;
+	};
+
+	chosen {
+		zephyr,flash = &itcm;
+		zephyr,sram = &dtcm;
+		zephyr,console = &lpuart2;
+		zephyr,shell-uart = &lpuart2;
+	};
+};
+
+&lpuart2 {
+	status = "okay";
+	current-speed = <115200>;
+	pinctrl-0 = <&lpuart2_default>;
+	pinctrl-names = "default";
+};
+
+/* The M7's own watchdog: the System Manager resets only the M7's logical
+ * machine when it expires (NXP's mx95evk.cfg; Toradex's to be checked).
+ */
+&wdog5 {
+	status = "okay";
+};
