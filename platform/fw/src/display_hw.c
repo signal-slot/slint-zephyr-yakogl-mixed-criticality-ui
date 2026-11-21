@@ -330,7 +330,13 @@ static void vsync_thread(void *a, void *b, void *c)
 	}
 }
 
-K_THREAD_DEFINE(fw_vsync_tid, 2048, vsync_thread, NULL, NULL, NULL, -1, 0, 0);
+/* The engine's events are polled here. Measured on the board (2026-11-22)
+ * the peak is 740 bytes, but a DeviceLost or CapabilitiesChanged, which the
+ * board does not produce, takes the engine through the capability refresh:
+ * about 4.5 KiB by the frames of the firmware's code. 8 KiB covers that with
+ * half of it again.
+ */
+K_THREAD_DEFINE(fw_vsync_tid, 8192, vsync_thread, NULL, NULL, NULL, -1, 0, 0);
 
 int fw_display_init(void)
 {

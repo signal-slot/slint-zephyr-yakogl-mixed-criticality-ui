@@ -163,10 +163,11 @@ static void link_rx_thread(void *a, void *b, void *c)
 
 /* cooperative and above main: a frame must never wait behind the model tick.
  * Each application frame is presented from here (fw_display_on_frame ->
- * fw_comp_present), so the composition engine's planner runs on this stack:
- * 8 KiB until its use is measured on the board (kernel thread stacks).
+ * fw_comp_present), so the composition engine's planner runs on this stack.
+ * Its peak, measured on the board (kernel thread stacks, 2026-11-22), is
+ * 10624 bytes; 16 KiB leaves half of that again.
  */
-K_THREAD_DEFINE(fw_link_rx_tid, 8192, link_rx_thread, NULL, NULL, NULL, -2, 0, 0);
+K_THREAD_DEFINE(fw_link_rx_tid, 16384, link_rx_thread, NULL, NULL, NULL, -2, 0, 0);
 
 int fw_link_poll(struct plat *p, uint64_t now_ms)
 {

@@ -42,10 +42,16 @@ if(CONFIG_MCUI_FW_SLINT)
   # AM62P's DSI panel is 1024x600; the rich UI on the A53 is built against this
   # same directory, which is what keeps the two layers aligned.
   set(MCUI_LAYOUT_DIR "${MCUI_ROOT}/ui/1024x600")
+  # The engine's crates are sources of this library too: without them a
+  # changed hwlayer-manager checkout left the old engine linked.
   file(GLOB_RECURSE slint_rust_srcs CONFIGURE_DEPENDS
        "${CARGO_SRC}/src/*.rs" "${CARGO_SRC}/build.rs"
        "${CMAKE_CURRENT_SOURCE_DIR}/ui/*.slint"
-       "${MCUI_LAYOUT_DIR}/*.slint")
+       "${MCUI_LAYOUT_DIR}/*.slint"
+       "${HWLAYER_DIR}/crates/composition-core/src/*.rs"
+       "${HWLAYER_DIR}/crates/composition-core/Cargo.toml"
+       "${HWLAYER_DIR}/crates/composition-ffi/src/*.rs"
+       "${HWLAYER_DIR}/crates/composition-ffi/Cargo.toml")
   add_custom_command(
     OUTPUT "${slint_staticlib}"
     COMMAND ${CMAKE_COMMAND} -E env
