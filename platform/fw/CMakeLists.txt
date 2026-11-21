@@ -15,13 +15,32 @@ target_sources_ifdef(CONFIG_MCUI_FW_DISPLAY_HW app PRIVATE src/display_hw.c src/
 if(CONFIG_MCUI_FW_DISPLAY_HW AND CONFIG_MCUI_DSS_AM62P)
   target_sources(app PRIVATE src/display_port_am62p.c)
 endif()
+if(CONFIG_MCUI_FW_DISPLAY_HW AND CONFIG_MCUI_DPU_IMX95)
+  target_sources(app PRIVATE src/display_port_imx95.c)
+endif()
+
+# The panel the safety layer is laid out for: the chosen display's size.
+# include/cluster/ui_layout.h and ui/<w>x<h>/ hold the layouts there are
+# (1024x600, the AM62P's DSI display; 1280x800, the Toradex 10.1" DSI
+# display), and the A53/A55's rich UI is built against the same one.
+if(CONFIG_MCUI_FW_DISPLAY_HW)
+  dt_chosen(mcui_display PROPERTY "zephyr,display")
+  dt_prop(mcui_panel_w PATH ${mcui_display} PROPERTY width)
+  dt_prop(mcui_panel_h PATH ${mcui_display} PROPERTY height)
+  set(MCUI_PANEL "${mcui_panel_w}x${mcui_panel_h}")
+  if(MCUI_PANEL STREQUAL "1280x800")
+    target_compile_definitions(app PRIVATE CLUSTER_PANEL_1280X800)
+  elseif(NOT MCUI_PANEL STREQUAL "1024x600")
+    message(FATAL_ERROR "MCUI_FW_DISPLAY_HW: no layout for a ${MCUI_PANEL} panel")
+  endif()
+endif()
 target_sources_ifdef(CONFIG_MCUI_FW_SLINT app PRIVATE src/display_slint.c)
 
 # ---------------------------------------------------------------------------
 # Slint safety layer (CONFIG_MCUI_FW_SLINT): the Rust staticlib built from
 # rust/ (ui/safety.slint compiled by rust/build.rs with the fonts pre-rendered)
-# for armv7r-none-eabihf with -Z build-std=core,alloc, linked whole into the
-# firmware. The Slint checkout comes from MCUI_SLINT_DIR (scripts/env.sh).
+# for the core's triple, linked whole into the firmware. The Slint checkout
+# comes from MCUI_SLINT_DIR (scripts/env.sh).
 # ---------------------------------------------------------------------------
 if(CONFIG_MCUI_FW_SLINT)
   find_program(CARGO cargo REQUIRED)
@@ -36,15 +55,27 @@ if(CONFIG_MCUI_FW_SLINT)
   set(SLINT_DIR "${MCUI_SLINT_DIR}")
   set(cargo_build_dir "${CMAKE_CURRENT_BINARY_DIR}/rust")
   set(cargo_target_dir "${cargo_build_dir}/target")
-  set(RUST_TARGET armv7r-none-eabihf)
+  # The R5F's triple has no precompiled core/alloc (-Z build-std, which
+  # needs rust-src); the Cortex-M7's has, and is told its full FPv5-D16 FPU,
+  # not the triple's default single-precision one (as platform/fw_imx8mp).
+  if(CONFIG_CPU_CORTEX_M7)
+    set(RUST_TARGET thumbv7em-none-eabihf)
+    set(mcui_cargo_env "RUSTFLAGS=-C target-cpu=cortex-m7")
+    set(mcui_cargo_std)
+  else()
+    set(RUST_TARGET armv7r-none-eabihf)
+    # -Z build-std on a stable toolchain
+    set(mcui_cargo_env "RUSTC_BOOTSTRAP=1")
+    set(mcui_cargo_std -Z build-std=core,alloc)
+  endif()
   set(slint_staticlib "${cargo_target_dir}/${RUST_TARGET}/release/libmcui_fw_slint.a")
   file(MAKE_DIRECTORY "${cargo_build_dir}")
   configure_file("${CARGO_SRC}/Cargo.toml.in" "${cargo_build_dir}/Cargo.toml" @ONLY)
   set(SLINT_UI_FILE "${CMAKE_CURRENT_SOURCE_DIR}/ui/safety.slint")
-  # The generated layout for this panel (scripts/gen_layout_slint.py). The
-  # AM62P's DSI panel is 1024x600; the rich UI on the A53 is built against this
-  # same directory, which is what keeps the two layers aligned.
-  set(MCUI_LAYOUT_DIR "${MCUI_ROOT}/ui/1024x600")
+  # The generated layout for this panel (scripts/gen_layout_slint.py); the
+  # rich UI is built against the same directory, which is what keeps the
+  # two layers aligned.
+  set(MCUI_LAYOUT_DIR "${MCUI_ROOT}/ui/${MCUI_PANEL}")
   # The engine's crates are sources of this library too: without them a
   # changed hwlayer-manager checkout left the old engine linked.
   file(GLOB_RECURSE slint_rust_srcs CONFIGURE_DEPENDS
@@ -61,10 +92,9 @@ if(CONFIG_MCUI_FW_SLINT)
             "CARGO_TARGET_DIR=${cargo_target_dir}"
             "SLINT_UI_FILE=${SLINT_UI_FILE}"
             "MCUI_LAYOUT_DIR=${MCUI_LAYOUT_DIR}"
-            # -Z build-std on a stable toolchain (it needs rust-src)
-            "RUSTC_BOOTSTRAP=1"
+            ${mcui_cargo_env}
             ${CARGO} build --release
-            -Z build-std=core,alloc
+            ${mcui_cargo_std}
             --target ${RUST_TARGET}
             --features composition
             --manifest-path "${cargo_build_dir}/Cargo.toml"

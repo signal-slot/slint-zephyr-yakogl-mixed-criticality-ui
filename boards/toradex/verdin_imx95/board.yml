@@ -4,8 +4,13 @@
 # driver/boards/toradex/verdin_imx95, in the build through yakogl's driver/
 # Zephyr module). Zephyr's MIMX9596 SoC already has the Cortex-M7 cluster, so
 # yakogl's board has the target verdin_imx95/mimx9596/m7 too; this extension
-# adds its files (devicetree, defconfig, twister yaml, the Kconfig select).
+# adds its files (devicetree, defconfig, twister yaml, the Kconfig select),
+# and the variant verdin_imx95/mimx9596/m7/ddr: the image in DDR, with the
+# display (as Zephyr's imx95_evk/mimx9596/m7/ddr runs from DDR).
 # A second board.yml with "name: verdin_imx95" would stop every build that has
 # both modules ("Board(s): {'verdin_imx95'}, defined multiple times").
 board:
   extend: verdin_imx95
+  variants:
+    - name: ddr
+      qualifier: mimx9596/m7

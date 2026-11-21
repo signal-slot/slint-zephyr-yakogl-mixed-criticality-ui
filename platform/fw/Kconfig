@@ -24,11 +24,12 @@ config MCUI_FW_SHELL
 config MCUI_FW_DISPLAY_HW
 	bool "Drive the panel: the safety layer over the A53's frame, on two planes"
 	default y
-	depends on MCUI_DSS_AM62P
+	depends on MCUI_DSS_AM62P || MCUI_DPU_IMX95
 	select INPUT
 	help
 	  src/display_hw.c and the composition engine. The SoC's part is
-	  src/display_port.h: display_port_am62p.c on the AM62P DSS.
+	  src/display_port.h: display_port_am62p.c on the AM62P DSS,
+	  display_port_imx95.c on the i.MX 95 DPU.
 
 config MCUI_FW_FIRST_PICTURE_COMPOSED
 	bool "The first picture on the panel is the safety layer over the A53's first frame"
@@ -62,8 +63,8 @@ config MCUI_FW_SLINT
 	  Slint's software renderer.  This is the only renderer for the
 	  panel (the hand-written C one was removed on 2026-09-21), so the
 	  symbol has no prompt: it follows MCUI_FW_DISPLAY_HW.  The build
-	  needs nightly cargo (-Z build-std for armv7r-none-eabihf) and the
-	  Slint checkout at MCUI_SLINT_DIR.
+	  needs the Slint checkout at MCUI_SLINT_DIR, and on the R5F
+	  (armv7r-none-eabihf) -Z build-std, i.e. rust-src.
 
 config MCUI_FW_SLINT_HEAP_KB
 	int "UI heap for the Slint safety layer (KiB)"

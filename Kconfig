@@ -71,6 +71,25 @@ module-str = dss
 source "subsys/logging/Kconfig.template.log_config"
 endif
 
+config MCUI_DPU_IMX95
+	bool "i.MX 95 DPU driver (safety layer + application plane, display engine 0)"
+	default y
+	depends on DT_HAS_MCUI_IMX95_DPU_ENABLED
+	depends on ARM_SCMI
+	help
+	  drivers/display/display_imx95_dpu.c on hal_nxp's fsl_dpu.c, which
+	  this repository compiles (hal_nxp builds it only with Zephyr's own
+	  single-plane DPU driver).
+
+if MCUI_DPU_IMX95
+config MCUI_DPU_IMX95_INIT_PRIORITY
+	int "Init priority (before the panel, which attaches the DSI host)"
+	default 80
+module = MCUI_DPU
+module-str = dpu
+source "subsys/logging/Kconfig.template.log_config"
+endif
+
 config MCUI_DSI_CDNS_J721E
 	bool "Cadence DSI host + D-PHY as found on TI K3 (J721E/AM62P)"
 	default y
@@ -94,6 +113,7 @@ config MCUI_PANEL_SN65DSI83
 	select MCUI_DISPLAY_CALC
 	select I2C
 	select GPIO
+	select MIPI_DSI
 
 if MCUI_PANEL_SN65DSI83
 config MCUI_PANEL_SN65DSI83_INIT_PRIORITY

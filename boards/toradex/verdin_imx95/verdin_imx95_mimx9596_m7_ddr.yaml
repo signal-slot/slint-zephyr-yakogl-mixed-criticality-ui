@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+identifier: verdin_imx95/mimx9596/m7/ddr
+name: Toradex Verdin iMX95 Cortex-M7 (DDR, display)
+type: mcu
+arch: arm
+ram: 65536
+flash: 65536
+toolchain:
+  - zephyr
+  - gnuarmemb
+supported:
+  - uart
+  - watchdog
+  - i2c
+  - gpio
+  - display
+vendor: toradex

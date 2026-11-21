@@ -10,6 +10,13 @@
  * The group is written as Zephyr's imx95_evk writes its LPUART3 console.
  * Its own file name, so that it does not shadow yakogl's
  * verdin_imx95-pinctrl.dtsi (the A55's pins) on the include path.
+ *
+ * The display's (the DDR variant): LPI2C2 and LPI2C3 as yakogl's
+ * verdin_imx95-pinctrl.dtsi has them from mainline Linux (pinctrl_lpi2c2,
+ * pinctrl_lpi2c3: open drain, pull-up, Schmitt input, FSEL "fast", DSE x4).
+ * PWM_3_DSI (GPIO_IO19, SODIMM 19) and DSI_RESET_CON# (XSPI1_DATA6,
+ * SODIMM 42) are GPIOs here: the backlight is switched, not dimmed, as on
+ * the AM62P; their pads are in the GPIO controllers' pinmux lists.
  */
 
 #include <nxp/nxp_imx/mimx9596avzxn-pinctrl.dtsi>
@@ -21,6 +28,32 @@
 				 <&iomuxc_uart2_txd_lpuart_tx_lpuart2_tx>;
 			bias-pull-up;
 			slew-rate = "slightly_fast";
+			drive-strength = "x4";
+		};
+	};
+
+	lpi2c2_default: lpi2c2_default {
+		group0 {
+			pinmux = <&iomuxc_i2c2_scl_lpi2c_scl_lpi2c2_scl>,
+				 <&iomuxc_i2c2_sda_lpi2c_sda_lpi2c2_sda>;
+			drive-open-drain;
+			bias-pull-up;
+			input-schmitt-enable;
+			input-enable;
+			slew-rate = "fast";
+			drive-strength = "x4";
+		};
+	};
+
+	lpi2c3_default: lpi2c3_default {
+		group0 {
+			pinmux = <&iomuxc_gpio_io29_lpi2c_scl_lpi2c3_scl>,
+				 <&iomuxc_gpio_io28_lpi2c_sda_lpi2c3_sda>;
+			drive-open-drain;
+			bias-pull-up;
+			input-schmitt-enable;
+			input-enable;
+			slew-rate = "fast";
 			drive-strength = "x4";
 		};
 	};

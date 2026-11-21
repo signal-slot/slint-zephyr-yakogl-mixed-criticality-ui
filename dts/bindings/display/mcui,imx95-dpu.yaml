@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+description: |
+  i.MX 95 display controller (Socionext Seeris DPU) driven from the
+  Cortex-M7 for the safety layer and the A55's frame
+  (drivers/display/display_imx95_dpu.c). Put on the SoC's dpu node in place
+  of socionext,dpu, with the panel's timing in a display-timings child
+  (compatible zephyr,panel-timing), which Zephyr's nxp,mipi-dsi-dwc host
+  also reads through its nxp,dc phandle.
+
+compatible: "mcui,imx95-dpu"
+
+include: [base.yaml, lcd-controller.yaml]
+
+properties:
+  reg:
+    required: true
+  interrupts:
+    required: true
+  video-pll-vco-mhz:
+    type: int
+    required: true
+    description: VIDEOPLL1_VCO, set over SCMI
+  video-pll-mhz:
+    type: int
+    required: true
+    description: |
+      VIDEOPLL1, the parent of DISP1PIX and of the D-PHY's PLL bypass. The
+      pixel clock (display-timings clock-frequency) must divide it exactly.

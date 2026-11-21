@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# The M7 target of the extension (board.yml); the A55 target's select and the
+# The M7 targets of the extension (board.yml); the A55 target's select and the
 # part number are in yakogl's Kconfig.verdin_imx95.
 
 config BOARD_VERDIN_IMX95
-	select SOC_MIMX9596_M7 if BOARD_VERDIN_IMX95_MIMX9596_M7
+	select SOC_MIMX9596_M7 if BOARD_VERDIN_IMX95_MIMX9596_M7 || BOARD_VERDIN_IMX95_MIMX9596_M7_DDR
