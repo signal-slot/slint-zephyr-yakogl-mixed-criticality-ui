@@ -1,11 +1,13 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  *
- * The composition engine's backend for the AM62P DSS (ce_am62p.h).
+ * The composition engine's backend for a two-plane display driver
+ * (ce_twoplane.h).
  *
- * Latches. The driver counts commits (am62p_dss_commit_count, read after a
+ * Latches. The driver counts commits (hw->commit_count, read after a
  * commit's writes) and the commits the hardware has latched
- * (am62p_dss_latched_count, from the GO bit). A submission is latched when
+ * (hw->latched_count: from the GO bit on the AM62P, from ExtDst0's sync
+ * busy bit on the i.MX 95). A submission is latched when
  * the second reaches the first. The check runs at every vsync (the
  * driver's callback, in its interrupt), in poll_event, and at the end of a
  * commit, before the new submission replaces the pending one: a pending
@@ -14,9 +16,8 @@
  * while it is on the panel.
  */
 
-#include "ce_am62p.h"
+#include "ce_twoplane.h"
 #include "compositor.h"
-#include <mcui/am62p_dss.h>
 #include <zephyr/sys/util.h>
 #include <errno.h>
 
@@ -29,10 +30,10 @@ static bool reached(uint32_t latched, uint32_t count)
  * stays pending, and is found again at the next check (the hardware's count
  * does not go back).
  */
-static void note_latch(struct ce_am62p *b)
+static void note_latch(struct ce_twoplane *b)
 {
 	if (!b->latched && b->pending &&
-	    reached(am62p_dss_latched_count(b->dss), b->pending_count)) {
+	    reached(b->hw->latched_count(b->dev), b->pending_count)) {
 		b->latched = true;
 		b->latched_sub = b->pending_sub;
 		b->pending = false;
@@ -41,26 +42,12 @@ static void note_latch(struct ce_am62p *b)
 
 static void vsync_cb(const struct device *dev, void *user)
 {
-	struct ce_am62p *b = user;
+	struct ce_twoplane *b = user;
 
 	ARG_UNUSED(dev);
 	b->vsyncs++;
 	note_latch(b);
 	k_sem_give(b->wake);
-}
-
-static int dss_format(uint32_t ce)
-{
-	switch (ce) {
-	case CE_FORMAT_RGB565:
-		return AM62P_DSS_FMT_RGB565;
-	case CE_FORMAT_XRGB8888:
-		return AM62P_DSS_FMT_XRGB8888;
-	case CE_FORMAT_ARGB8888:
-		return AM62P_DSS_FMT_ARGB8888;
-	default:
-		return -1;
-	}
 }
 
 static void plane_caps(ce_plane_caps *p, uint32_t id, uint8_t kind, int32_t zpos, uint8_t blend)
@@ -76,27 +63,32 @@ static void plane_caps(ce_plane_caps *p, uint32_t id, uint8_t kind, int32_t zpos
 	p->full_output_only = 1;
 }
 
-static void am62p_capabilities(void *ctx, ce_capabilities *out)
+static void twoplane_capabilities(void *ctx, ce_capabilities *out)
 {
-	struct ce_am62p *b = ctx;
+	struct ce_twoplane *b = ctx;
 	ce_plane_caps *app = &out->planes[0];
 	ce_plane_caps *safety = &out->planes[1];
 
 	out->outputs[0] = (ce_output_caps){.id = 0, .width = b->width, .height = b->height};
 	out->output_count = 1;
 
-	plane_caps(app, CE_AM62P_PLANE_APP, CE_PLANE_PRIMARY, 0, CE_BLEND_OPAQUE);
-	app->formats[0] = (ce_format){.format = CE_FORMAT_RGB565};
-	app->formats[1] = (ce_format){.format = CE_FORMAT_XRGB8888};
-	app->formats[2] = (ce_format){.format = CE_FORMAT_ARGB8888};
-	app->format_count = 3;
+	plane_caps(app, CE_TWOPLANE_PLANE_APP, CE_PLANE_PRIMARY, 0, CE_BLEND_OPAQUE);
+	static const uint32_t app_formats[] = {CE_FORMAT_RGB565, CE_FORMAT_XRGB8888,
+					       CE_FORMAT_ARGB8888};
 
-	plane_caps(safety, CE_AM62P_PLANE_SAFETY, CE_PLANE_OVERLAY, 1, CE_BLEND_PREMULTIPLIED);
+	app->format_count = 0;
+	for (size_t i = 0; i < ARRAY_SIZE(app_formats); i++) {
+		if (b->hw->app_format_ok(app_formats[i])) {
+			app->formats[app->format_count++] = (ce_format){.format = app_formats[i]};
+		}
+	}
+
+	plane_caps(safety, CE_TWOPLANE_PLANE_SAFETY, CE_PLANE_OVERLAY, 1, CE_BLEND_PREMULTIPLIED);
 	safety->formats[0] = (ce_format){.format = CE_FORMAT_ARGB8888};
 	safety->format_count = 1;
 
 	out->plane_count = 2;
-	/* Writes before a latch ride on the pending GO: the newer values win. */
+	/* Writes before a latch ride on the pending one: the newer values win. */
 	out->replace_pending = 1;
 }
 
@@ -112,12 +104,12 @@ static const ce_layer *layer_on(const ce_frame *frame, const ce_assignment *a, s
 	return NULL;
 }
 
-static ce_status am62p_check(void *ctx, const ce_frame *frame, const ce_assignment *a,
+static ce_status twoplane_check(void *ctx, const ce_frame *frame, const ce_assignment *a,
 			     size_t n)
 {
-	struct ce_am62p *b = ctx;
-	const ce_layer *app = layer_on(frame, a, n, CE_AM62P_PLANE_APP);
-	const ce_layer *safety = layer_on(frame, a, n, CE_AM62P_PLANE_SAFETY);
+	struct ce_twoplane *b = ctx;
+	const ce_layer *app = layer_on(frame, a, n, CE_TWOPLANE_PLANE_APP);
+	const ce_layer *safety = layer_on(frame, a, n, CE_TWOPLANE_PLANE_SAFETY);
 
 	/* The safety plane is never switched off: the driver has no call for it. */
 	if (safety == NULL) {
@@ -133,7 +125,7 @@ static ce_status am62p_check(void *ctx, const ce_frame *frame, const ce_assignme
 	 */
 	if (s->pa != b->safety_pa) {
 		uint32_t w, h, stride;
-		void *back = am62p_dss_safety_buffer(b->dss, &w, &h, &stride);
+		void *back = b->hw->safety_buffer(b->dev, &w, &h, &stride);
 
 		if (s->pa != (uintptr_t)back) {
 			return CE_ERR_BACKEND_REJECTED;
@@ -145,18 +137,18 @@ static ce_status am62p_check(void *ctx, const ce_frame *frame, const ce_assignme
 		if (f == NULL) {
 			return CE_ERR_BACKEND_UNKNOWN_BUFFER;
 		}
-		if (f->pa == 0 || dss_format(f->format) < 0) {
+		if (f->pa == 0 || !b->hw->app_format_ok(f->format)) {
 			return CE_ERR_BACKEND_REJECTED;
 		}
 	}
 	return CE_OK;
 }
 
-static ce_status am62p_commit(void *ctx, uint64_t submission, const ce_frame *frame,
+static ce_status twoplane_commit(void *ctx, uint64_t submission, const ce_frame *frame,
 			      const ce_assignment *a, size_t n)
 {
-	struct ce_am62p *b = ctx;
-	ce_status rc = am62p_check(ctx, frame, a, n);
+	struct ce_twoplane *b = ctx;
+	ce_status rc = twoplane_check(ctx, frame, a, n);
 
 	if (rc != CE_OK) {
 		return rc;
@@ -172,44 +164,44 @@ static ce_status am62p_commit(void *ctx, uint64_t submission, const ce_frame *fr
 	if (slot_full) {
 		return CE_ERR_BACKEND_BUSY;
 	}
-	const ce_layer *app = layer_on(frame, a, n, CE_AM62P_PLANE_APP);
-	const ce_layer *safety = layer_on(frame, a, n, CE_AM62P_PLANE_SAFETY);
+	const ce_layer *app = layer_on(frame, a, n, CE_TWOPLANE_PLANE_APP);
+	const ce_layer *safety = layer_on(frame, a, n, CE_TWOPLANE_PLANE_SAFETY);
 
 	if (app != NULL) {
 		const struct fw_comp_buffer *f = fw_comp_get(app->buffer);
-		const struct am62p_dss_plane_cfg cfg = {
+		const struct ce_twoplane_buf buf = {
 			.seq = f->seq,
 			.pa = f->pa,
 			.width = f->width,
 			.height = f->height,
 			.stride_bytes = f->stride_bytes,
-			.format = (uint32_t)dss_format(f->format),
+			.format = f->format,
 		};
 
 		/* A new application frame is committed, a buffer drawn again
 		 * included: its frame number is what the A53 learns back. A frame
 		 * that only redraws the safety layer leaves the plane alone, as
-		 * before. One GO per frame: the plane is enabled only when off.
+		 * before. One commit per change: the plane is enabled only when off.
 		 */
 		if (!b->app_on || f->id != b->app_id || f->seq != b->app_seq) {
-			if (am62p_dss_set_app_buffer(b->dss, &cfg) != 0) {
+			if (b->hw->set_app_buffer(b->dev, &buf) != 0) {
 				return CE_ERR_BACKEND_REJECTED; /* refused before any write */
 			}
 			b->app_id = f->id;
 			b->app_seq = f->seq;
 		}
 		if (!b->app_on) {
-			(void)am62p_dss_enable_app_plane(b->dss, true);
+			(void)b->hw->enable_app_plane(b->dev, true);
 			b->app_on = true;
 		}
 	} else if (b->app_on) {
-		(void)am62p_dss_enable_app_plane(b->dss, false);
+		(void)b->hw->enable_app_plane(b->dev, false);
 		b->app_on = false;
 	}
 	const struct fw_comp_buffer *s = fw_comp_get(safety->buffer);
 
 	if (s->pa != b->safety_pa) {
-		(void)am62p_dss_safety_flip(b->dss);
+		(void)b->hw->safety_flip(b->dev);
 		b->safety_pa = s->pa;
 	}
 	key = irq_lock();
@@ -220,14 +212,14 @@ static ce_status am62p_commit(void *ctx, uint64_t submission, const ce_frame *fr
 	note_latch(b);
 	b->pending = true;
 	b->pending_sub = submission;
-	b->pending_count = am62p_dss_commit_count(b->dss);
+	b->pending_count = b->hw->commit_count(b->dev);
 	irq_unlock(key);
 	return CE_OK;
 }
 
-static bool am62p_poll_event(void *ctx, ce_backend_event *out)
+static bool twoplane_poll_event(void *ctx, ce_backend_event *out)
 {
-	struct ce_am62p *b = ctx;
+	struct ce_twoplane *b = ctx;
 	bool have;
 	unsigned int key = irq_lock();
 
@@ -245,29 +237,32 @@ static bool am62p_poll_event(void *ctx, ce_backend_event *out)
 	return have;
 }
 
-const ce_backend_ops ce_am62p_ops = {
-	.capabilities = am62p_capabilities,
-	.check = am62p_check,
-	.commit = am62p_commit,
-	.poll_event = am62p_poll_event,
+const ce_backend_ops ce_twoplane_ops = {
+	.capabilities = twoplane_capabilities,
+	.check = twoplane_check,
+	.commit = twoplane_commit,
+	.poll_event = twoplane_poll_event,
 };
 
-int ce_am62p_init(struct ce_am62p *b, const struct device *dss, struct k_sem *wake)
+int ce_twoplane_init(struct ce_twoplane *b, const struct ce_twoplane_hw *hw,
+		     const struct device *dev, struct k_sem *wake)
 {
 	uint32_t stride;
 
-	if (!device_is_ready(dss)) {
+	if (!device_is_ready(dev)) {
 		return -ENODEV;
 	}
 	/* The safety plane already scans the driver's front buffer: a frame that
 	 * names it needs no flip.
 	 */
-	*b = (struct ce_am62p){
-		.dss = dss, .wake = wake, .safety_pa = (uintptr_t)am62p_dss_safety_front(dss)};
-	(void)am62p_dss_safety_buffer(dss, &b->width, &b->height, &stride);
+	*b = (struct ce_twoplane){.hw = hw,
+				  .dev = dev,
+				  .wake = wake,
+				  .safety_pa = (uintptr_t)hw->safety_front(dev)};
+	(void)hw->safety_buffer(dev, &b->width, &b->height, &stride);
 	/* the safety plane's blend mode, as its capabilities say (Slint's
 	 * software renderer writes premultiplied pixels) */
-	(void)am62p_dss_safety_premultiplied(dss, true);
-	am62p_dss_set_vsync_callback(dss, vsync_cb, b);
+	(void)hw->safety_premultiplied(dev, true);
+	hw->set_vsync_callback(dev, vsync_cb, b);
 	return 0;
 }

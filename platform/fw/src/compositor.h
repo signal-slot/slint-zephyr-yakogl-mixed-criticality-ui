@@ -7,7 +7,7 @@
  * a buffer handed to the display is not drawn into again before the engine
  * releases it, and "on the panel" is reported only once the hardware latched
  * it. The display controller itself is behind a backend (ce_backend_ops),
- * one per SoC: ce_am62p.c for the AM62P DSS.
+ * ce_twoplane.c for a two-plane display driver (the AM62P DSS).
  *
  * One engine, used from several threads (the main loop, the link's RX
  * thread, the vsync thread): every call here takes the compositor's lock.

@@ -4,7 +4,9 @@
  * plane at the bottom and the safety plane on top, presented through the
  * composition engine (compositor.h). One implementation per SoC:
  *
- *   display_port_am62p.c  the AM62P DSS (ce_am62p.c)
+ *   display_port_am62p.c  the AM62P DSS
+ *
+ * each under the two-plane composition backend (ce_twoplane.h).
  *
  * The safety plane has two buffers, the driver's. One is scanned (the front),
  * the other is the one to draw into next (the back); which is which follows
