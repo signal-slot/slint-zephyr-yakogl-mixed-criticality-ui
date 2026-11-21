@@ -9,7 +9,8 @@
  * safety layer only while the Supervisor reports the app alive.
  *
  * Both planes are presented through the hardware composition engine
- * (compositor.h, its AM62P backend ce_am62p.c): every change of the panel
+ * (compositor.h), on the SoC's display hardware (display_port.h; on the
+ * AM62P display_port_am62p.c and the backend ce_am62p.c): every change of the panel
  * is one frame of both layers, and what is on the panel is what the engine
  * reports presented, i.e. latched by the DSS.  A safety buffer is drawn into
  * only while the engine says it is neither submitted nor on the panel.
@@ -41,11 +42,10 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/cache.h>
-#include <mcui/am62p_dss.h>
 #include <mcui/panel_sn65dsi83.h>
 #include <cluster/ipc.h>
 #include "compositor.h"
-#include "ce_am62p.h"
+#include "display_port.h"
 #include "first_picture.h"
 #if DT_NODE_HAS_STATUS(DT_CHOSEN(zephyr_touch), okay)
 #include <zephyr/input/input.h>
@@ -53,10 +53,8 @@
 
 LOG_MODULE_REGISTER(fw_display, CONFIG_MCUI_FW_LOG_LEVEL);
 
-static const struct device *dss = DEVICE_DT_GET(DT_CHOSEN(zephyr_display));
 /* the panel whose backlight this core switches, if the board has one */
 static const struct device *panel = DEVICE_DT_GET_ANY(mcui_sn65dsi83_lvds_panel);
-static struct ce_am62p backend;
 static K_SEM_DEFINE(vsync_sem, 0, 1); /* given by the backend at every vsync */
 
 static uint32_t *layer;
@@ -322,7 +320,7 @@ static void vsync_thread(void *a, void *b, void *c)
 		(void)fw_comp_poll(comp_event, NULL);
 		vsync_light();
 		if (vsync) {
-			struct cluster_vsync v = {.count = backend.vsyncs,
+			struct cluster_vsync v = {.count = fw_dpy_vsyncs(),
 						  .app_seq_shown = os_app_seq};
 
 			fw_link_send_vsync(&v);
@@ -340,26 +338,28 @@ K_THREAD_DEFINE(fw_vsync_tid, 8192, vsync_thread, NULL, NULL, NULL, -1, 0, 0);
 
 int fw_display_init(void)
 {
-	int rc = ce_am62p_init(&backend, dss, &vsync_sem);
+	const ce_backend_ops *ops;
+	void *backend;
+	int rc = fw_dpy_init(&vsync_sem, &ops, &backend);
 
 	if (rc != 0) {
-		LOG_ERR("DSS not ready: safety layer will not be shown");
+		LOG_ERR("display not ready: safety layer will not be shown");
 		return rc;
 	}
-	/* a bound on the latch: a vsync is 16 ms, a stuck GO shows here */
-	rc = fw_comp_init(&ce_am62p_ops, &backend, 100);
+	/* a bound on the latch: a vsync is 16 ms, a stuck commit shows here */
+	rc = fw_comp_init(ops, backend, 100);
 	if (rc != 0) {
 		LOG_ERR("composition engine did not start: safety layer will not be shown");
 		return rc;
 	}
-	layer = am62p_dss_safety_buffer(dss, &layer_w, &layer_h, &layer_stride);
+	layer = fw_dpy_safety_buffer(&layer_w, &layer_h, &layer_stride);
 	LOG_INF("safety layer %ux%u ARGB8888 at %p", layer_w, layer_h, layer);
 	/* The buffer the safety plane scans from the start (cleared by the
 	 * driver) is the engine's first frame, so that it is never drawn into
 	 * before a flip away from it has latched.  Both buffers are known from
 	 * here on.
 	 */
-	uint32_t front_id = safety_id_of(am62p_dss_safety_front(dss));
+	uint32_t front_id = safety_id_of(fw_dpy_safety_front());
 
 	if (front_id == 0U || fw_comp_finish_write(front_id) != CE_OK ||
 	    safety_id_of(layer) == 0U) {
@@ -384,7 +384,7 @@ int fw_display_init(void)
 	first_picture_init(&first, IS_ENABLED(CONFIG_MCUI_FW_FIRST_PICTURE_COMPOSED)
 					   ? CONFIG_MCUI_FW_FIRST_PICTURE_DEADLINE_MS : 0);
 	t_init_ms = k_uptime_get_32();
-	rc = am62p_dss_output_enable(dss, true);
+	rc = fw_dpy_output_enable(true);
 
 	if (first_picture_lit(&first)) {
 		/* not held dark: lit from the start, whoever left the backlight off */
@@ -453,14 +453,14 @@ void fw_display_report(uint32_t longest_pass_ms, uint32_t longest_pass_locked_ms
 		[FIRST_PICTURE_COMPOSITE] = "composite",
 		[FIRST_PICTURE_OWN] = "own picture, no A53 frame by the deadline",
 	};
-	struct am62p_dss_stats st;
+	struct fw_dpy_stats st;
 
 	if (timeline_printed || t_backlight_ms == 0U ||
 	    (first.kind != FIRST_PICTURE_OWN && t_transparent_ms == 0U)) {
 		return;
 	}
 	timeline_printed = true;
-	am62p_dss_get_stats(dss, &st);
+	fw_dpy_get_stats(&st);
 	printk("[YKTL] r5f uptime ms: display up %u, safety layer latched %u, "
 	       "first A53 frame latched %u, backlight on %u (%s), seen %u, "
 	       "layer first rendered transparent %u to %u, "
@@ -493,7 +493,7 @@ int fw_display_render(struct plat *p)
 	 * submitted nor on the panel; until then it is (or is about to be) the
 	 * one being scanned out.  Try again next tick.
 	 */
-	uint32_t *back = am62p_dss_safety_buffer(dss, &layer_w, &layer_h, &layer_stride);
+	uint32_t *back = fw_dpy_safety_buffer(&layer_w, &layer_h, &layer_stride);
 	uint32_t back_id = safety_id_of(back);
 	int st = back_id != 0U ? fw_comp_state(back_id) : CE_BUFFER_UNKNOWN;
 
@@ -669,16 +669,14 @@ void fw_display_first_picture(const char **state, uint32_t *backlight_ms)
 	*backlight_ms = t_backlight_ms;
 }
 
-void fw_display_stats(uint32_t *safety_frames, struct am62p_dss_stats *dss_stats,
+void fw_display_stats(uint32_t *safety_frames, struct fw_dpy_stats *dpy_stats,
 		      struct cluster_frame *frame)
 {
 	*safety_frames = frames;
 	LOG_INF("safety render %u us + convert/flush %u us (%u rows), deferred %u",
 		render_cycles_last / 25, convert_cycles_last / 25,
 		PLAT_DISPLAY_H, render_deferred);
-	if (device_is_ready(dss)) {
-		am62p_dss_get_stats(dss, dss_stats);
-	}
+	fw_dpy_get_stats(dpy_stats);
 	*frame = last_frame;
 }
 

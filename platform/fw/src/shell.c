@@ -115,15 +115,15 @@ static int cmd_release(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
-#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
-#include <mcui/am62p_dss.h>
+#if defined(CONFIG_MCUI_FW_DISPLAY_HW)
 #include "compositor.h"
+#include "display_port.h"
 static int cmd_dss(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 	uint32_t sf = 0;
-	struct am62p_dss_stats st = {0};
+	struct fw_dpy_stats st = {0};
 	struct cluster_frame f = {0};
 
 	fw_display_stats(&sf, &st, &f);
@@ -165,8 +165,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_plat,
 	SHELL_CMD(scene, NULL, "scene [auto|cluster|medical]: safety layer design", cmd_scene),
 	SHELL_CMD(set, NULL, "override an input: set <input> <value>", cmd_set),
 	SHELL_CMD(release, NULL, "return to physical inputs", cmd_release),
-#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
-	SHELL_CMD(dss, NULL, "DSS statistics and last A53 frame", cmd_dss),
+#if defined(CONFIG_MCUI_FW_DISPLAY_HW)
+	SHELL_CMD(dss, NULL, "display statistics and last A53 frame", cmd_dss),
 #endif
 	SHELL_SUBCMD_SET_END);
 SHELL_CMD_REGISTER(plat, &sub_plat, "Platform firmware", NULL);

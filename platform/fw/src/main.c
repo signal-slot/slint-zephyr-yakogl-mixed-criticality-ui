@@ -92,7 +92,7 @@ int main(void)
 {
 	struct plat_inputs in;
 	uint64_t now = (uint64_t)k_uptime_get();
-#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+#if defined(CONFIG_MCUI_FW_DISPLAY_HW)
 	int64_t next_render = 0;
 	/* the longest pass of the loop below so far, for the start-up timeline */
 	uint32_t longest_ms = 0, longest_locked_ms = 0, longest_at_ms = 0;
@@ -105,7 +105,7 @@ int main(void)
 	plat_init(&plat, now);
 	fw_inputs_init();
 	fw_link_init();
-#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+#if defined(CONFIG_MCUI_FW_DISPLAY_HW)
 	if (fw_display_init() != 0) {
 		LOG_ERR("display init failed: running without the panel");
 	}
@@ -113,7 +113,7 @@ int main(void)
 	fw_wdt_setup();
 
 	for (;;) {
-#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+#if defined(CONFIG_MCUI_FW_DISPLAY_HW)
 		uint32_t pass_start = k_uptime_get_32();
 #endif
 #if defined(CONFIG_MCUI_FW_BRINGUP_DIAG)
@@ -130,7 +130,7 @@ int main(void)
 		 * model with, whenever this thread had to wait for the lock.
 		 */
 		now = (uint64_t)k_uptime_get();
-#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+#if defined(CONFIG_MCUI_FW_DISPLAY_HW)
 		uint32_t locked_start = (uint32_t)now;
 #endif
 		plat_set_inputs(&plat, &in);
@@ -146,7 +146,7 @@ int main(void)
 		if (published) {
 			fw_link_send_snapshot(&plat.snap);
 		}
-#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+#if defined(CONFIG_MCUI_FW_DISPLAY_HW)
 		bool due = fw_display_transition_due(&plat);
 
 		if ((int64_t)now >= next_render || due) {
@@ -157,7 +157,7 @@ int main(void)
 		}
 #endif
 		fw_plat_unlock();
-#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+#if defined(CONFIG_MCUI_FW_DISPLAY_HW)
 		uint32_t locked_ms = k_uptime_get_32() - locked_start;
 
 		fw_display_report(longest_ms, longest_locked_ms, longest_at_ms);
@@ -173,7 +173,7 @@ int main(void)
 
 		/* The watchdog is fed only while the model and the render loop make progress. */
 		wdt_feed_now();
-#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+#if defined(CONFIG_MCUI_FW_DISPLAY_HW)
 		/* everything this pass did but the sleep below */
 		uint32_t pass_ms = k_uptime_get_32() - pass_start;
 

@@ -10,8 +10,11 @@ target_sources_ifdef(CONFIG_MCUI_FW_LINK_NONE app PRIVATE src/link_none.c)
 target_sources_ifdef(CONFIG_MCUI_FW_SHELL app PRIVATE src/shell.c)
 target_sources_ifdef(CONFIG_MCUI_FW_BRINGUP_DIAG app PRIVATE src/diag.c)
 target_sources_ifdef(CONFIG_MCUI_FW_RPROC_MBOX app PRIVATE src/rproc_mbox.c)
-target_sources_ifdef(CONFIG_MCUI_FW_DISPLAY_DSS app PRIVATE src/display_hw.c src/first_picture.c
-                     src/compositor.c src/ce_am62p.c)
+target_sources_ifdef(CONFIG_MCUI_FW_DISPLAY_HW app PRIVATE src/display_hw.c src/first_picture.c
+                     src/compositor.c)
+if(CONFIG_MCUI_FW_DISPLAY_HW AND CONFIG_MCUI_DSS_AM62P)
+  target_sources(app PRIVATE src/display_port_am62p.c src/ce_am62p.c)
+endif()
 target_sources_ifdef(CONFIG_MCUI_FW_SLINT app PRIVATE src/display_slint.c)
 
 # ---------------------------------------------------------------------------

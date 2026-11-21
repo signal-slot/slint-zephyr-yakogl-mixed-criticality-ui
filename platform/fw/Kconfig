@@ -21,16 +21,19 @@ config MCUI_FW_SHELL
 	default y
 	depends on SHELL
 
-config MCUI_FW_DISPLAY_DSS
-	bool "Drive the panel through the AM62P DSS (safety layer + A53 frame plane)"
+config MCUI_FW_DISPLAY_HW
+	bool "Drive the panel: the safety layer over the A53's frame, on two planes"
 	default y
 	depends on MCUI_DSS_AM62P
 	select INPUT
+	help
+	  src/display_hw.c and the composition engine. The SoC's part is
+	  src/display_port.h: display_port_am62p.c on the AM62P DSS.
 
 config MCUI_FW_FIRST_PICTURE_COMPOSED
 	bool "The first picture on the panel is the safety layer over the A53's first frame"
 	default y
-	depends on MCUI_FW_DISPLAY_DSS
+	depends on MCUI_FW_DISPLAY_HW
 	help
 	  The display path is brought up at boot but the backlight stays off
 	  until the application's first frame is latched under the safety
@@ -53,12 +56,12 @@ config MCUI_FW_FIRST_PICTURE_DEADLINE_MS
 config MCUI_FW_SLINT
 	bool
 	default y
-	depends on MCUI_FW_DISPLAY_DSS
+	depends on MCUI_FW_DISPLAY_HW
 	help
 	  The safety layer is drawn from platform/fw/ui/safety.slint with
-	  Slint's software renderer.  This is the only renderer for the DSS
+	  Slint's software renderer.  This is the only renderer for the
 	  panel (the hand-written C one was removed on 2026-09-21), so the
-	  symbol has no prompt: it follows MCUI_FW_DISPLAY_DSS.  The build
+	  symbol has no prompt: it follows MCUI_FW_DISPLAY_HW.  The build
 	  needs nightly cargo (-Z build-std for armv7r-none-eabihf) and the
 	  Slint checkout at MCUI_SLINT_DIR.
 

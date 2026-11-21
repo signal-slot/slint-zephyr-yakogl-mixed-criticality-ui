@@ -132,7 +132,7 @@ static void link_rx_drain(void)
 	if (any) {
 		lstats.drains++;
 	}
-#if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
+#if defined(CONFIG_MCUI_FW_DISPLAY_HW)
 	if (have_frame) {
 		fw_display_on_frame(&latest);
 	}

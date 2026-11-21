@@ -40,8 +40,8 @@ struct fw_link_stats {
 };
 void fw_link_get_stats(struct fw_link_stats *out);
 
-/* hardware display path (CONFIG_MCUI_FW_DISPLAY_DSS) */
-struct am62p_dss_stats;
+/* hardware display path (CONFIG_MCUI_FW_DISPLAY_HW) */
+struct fw_dpy_stats;
 int fw_display_init(void);
 int fw_display_render(struct plat *p); /* -EBUSY when deferred */
 /* The application's picture came on or went away since the last render, or
@@ -85,7 +85,7 @@ uint32_t fw_display_render_deferred(void);
  * uptime the backlight went on (0 = still dark). */
 void fw_display_first_picture(const char **state, uint32_t *backlight_ms);
 void fw_display_on_frame(const struct cluster_frame *f);
-void fw_display_stats(uint32_t *safety_frames, struct am62p_dss_stats *dss_stats,
+void fw_display_stats(uint32_t *safety_frames, struct fw_dpy_stats *dpy_stats,
 		      struct cluster_frame *frame);
 
 
