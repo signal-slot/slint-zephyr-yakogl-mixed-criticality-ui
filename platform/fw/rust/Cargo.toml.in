@@ -22,6 +22,17 @@ slint = { path = "@SLINT_DIR@/api/rs/slint", default-features = false, features 
 # software renderer draws them only with its path feature (zeno + lyon).
 i-slint-renderer-software = { path = "@SLINT_DIR@/internal/renderers/software", default-features = false, features = ["path", "libm"] }
 
+# The hardware composition engine's C ABI (ce_* of composition_engine.h), linked
+# into this staticlib so that the firmware has one Rust library: a second
+# Rust staticlib would bring a second core and panic handler. No std, no
+# panic handler of its own (Slint's build of this crate provides one).
+composition-ffi = { path = "@HWLAYER_DIR@/crates/composition-ffi", default-features = false, optional = true }
+
+[features]
+# platform/fw presents its planes through the engine (src/compositor.c);
+# the i.MX8MP M7, which blends in software, does not.
+composition = ["dep:composition-ffi"]
+
 [build-dependencies]
 slint-build = { path = "@SLINT_DIR@/api/rs/build" }
 

@@ -88,6 +88,7 @@ void fw_display_on_frame(const struct cluster_frame *f);
 void fw_display_stats(uint32_t *safety_frames, struct am62p_dss_stats *dss_stats,
 		      struct cluster_frame *frame);
 
+
 struct plat *fw_plat(void);
 void fw_plat_lock(void);
 void fw_plat_unlock(void);

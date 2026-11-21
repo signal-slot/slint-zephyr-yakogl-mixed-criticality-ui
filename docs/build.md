@@ -14,7 +14,7 @@ cd mcui-ws && west update && west zephyr-export
 pip install cryptography
 ```
 
-既存の Zephyr workspace を使う場合は、`ZEPHYR_WORKSPACE`（必須）、`ZEPHYR_SDK_INSTALL_DIR`、`MCUI_SLINT_DIR`、実 GPU 構成では `YAKOGL_DIR`（[yakogl](https://github.com/signal-slot/yakogl) のチェックアウト）を設定してから `scripts/env.sh` を `source` する（各変数の意味は `scripts/env.sh` の先頭）。このリポジトリは Zephyr module（`zephyr/module.yml`）で、各アプリの `CMakeLists.txt` が自分自身を `ZEPHYR_EXTRA_MODULES` に追加するため、`west build` にモジュール指定は不要である。FAT ファイルシステムだけは Zephyr の `fatfs` module が必要で、workspace に無い場合は `MCUI_EXTRA_MODULES` で場所を渡す。
+既存の Zephyr workspace を使う場合は、`ZEPHYR_WORKSPACE`（必須）、`ZEPHYR_SDK_INSTALL_DIR`、`MCUI_SLINT_DIR`、west workspace の外では `MCUI_HWLAYER_DIR`（[hwlayer-manager](https://github.com/signal-slot/hwlayer-manager) のチェックアウト。MCU のファームウェアが表示をこの合成エンジン経由で出す。workspace では `west update` が `modules/lib/hwlayer-manager` に置き、ビルドがそこを見つける）、実 GPU 構成では `YAKOGL_DIR`（[yakogl](https://github.com/signal-slot/yakogl) のチェックアウト）を設定してから `scripts/env.sh` を `source` する（各変数の意味は `scripts/env.sh` の先頭）。このリポジトリは Zephyr module（`zephyr/module.yml`）で、各アプリの `CMakeLists.txt` が自分自身を `ZEPHYR_EXTRA_MODULES` に追加するため、`west build` にモジュール指定は不要である。FAT ファイルシステムだけは Zephyr の `fatfs` module が必要で、workspace に無い場合は `MCUI_EXTRA_MODULES` で場所を渡す。
 
 ### 実機ボード（Verdin AM62P / Verdin iMX8M Plus）と yakogl
 

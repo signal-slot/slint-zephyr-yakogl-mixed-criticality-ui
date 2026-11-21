@@ -10,7 +10,8 @@ target_sources_ifdef(CONFIG_MCUI_FW_LINK_NONE app PRIVATE src/link_none.c)
 target_sources_ifdef(CONFIG_MCUI_FW_SHELL app PRIVATE src/shell.c)
 target_sources_ifdef(CONFIG_MCUI_FW_BRINGUP_DIAG app PRIVATE src/diag.c)
 target_sources_ifdef(CONFIG_MCUI_FW_RPROC_MBOX app PRIVATE src/rproc_mbox.c)
-target_sources_ifdef(CONFIG_MCUI_FW_DISPLAY_DSS app PRIVATE src/display_hw.c src/first_picture.c)
+target_sources_ifdef(CONFIG_MCUI_FW_DISPLAY_DSS app PRIVATE src/display_hw.c src/first_picture.c
+                     src/compositor.c src/ce_am62p.c)
 target_sources_ifdef(CONFIG_MCUI_FW_SLINT app PRIVATE src/display_slint.c)
 
 # ---------------------------------------------------------------------------
@@ -27,6 +28,7 @@ if(CONFIG_MCUI_FW_SLINT)
   if(NOT EXISTS "${MCUI_SLINT_DIR}/api/rs/slint/Cargo.toml")
     message(FATAL_ERROR "MCUI_FW_SLINT: MCUI_SLINT_DIR='${MCUI_SLINT_DIR}' is not a Slint checkout")
   endif()
+  include(${CMAKE_CURRENT_SOURCE_DIR}/rust/hwlayer.cmake)
   set(CARGO_SRC "${CMAKE_CURRENT_SOURCE_DIR}/rust")
   set(SLINT_DIR "${MCUI_SLINT_DIR}")
   set(cargo_build_dir "${CMAKE_CURRENT_BINARY_DIR}/rust")
@@ -55,6 +57,7 @@ if(CONFIG_MCUI_FW_SLINT)
             ${CARGO} build --release
             -Z build-std=core,alloc
             --target ${RUST_TARGET}
+            --features composition
             --manifest-path "${cargo_build_dir}/Cargo.toml"
     DEPENDS ${slint_rust_srcs} "${cargo_build_dir}/Cargo.toml"
     WORKING_DIRECTORY "${cargo_build_dir}"
@@ -63,5 +66,7 @@ if(CONFIG_MCUI_FW_SLINT)
   add_custom_target(mcui_fw_slint_build DEPENDS "${slint_staticlib}")
   add_dependencies(app mcui_fw_slint_build)
   target_link_libraries(app PRIVATE "${slint_staticlib}")
+  # the engine's C API (src/compositor.c), from the same checkout as the crate
+  target_include_directories(app PRIVATE "${HWLAYER_DIR}/crates/composition-ffi/include")
 endif()
 target_include_directories(app PRIVATE src)

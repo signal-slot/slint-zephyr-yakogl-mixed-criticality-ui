@@ -68,6 +68,9 @@ if(CONFIG_MCUI_M7_SLINT)
   if(NOT EXISTS "${MCUI_SLINT_DIR}/api/rs/slint/Cargo.toml")
     message(FATAL_ERROR "MCUI_M7_SLINT: MCUI_SLINT_DIR='${MCUI_SLINT_DIR}' is not a Slint checkout")
   endif()
+  # Cargo.toml.in names the engine's crate (an optional dependency this
+  # firmware does not enable); Cargo still reads its manifest.
+  include(${MCUI_FW_DIR}/rust/hwlayer.cmake)
   set(CARGO_SRC "${MCUI_FW_DIR}/rust")
   set(SLINT_DIR "${MCUI_SLINT_DIR}")
   set(cargo_build_dir "${CMAKE_CURRENT_BINARY_DIR}/rust")

@@ -59,6 +59,9 @@ int am62p_dss_safety_premultiplied(const struct device *dev, bool on);
 bool am62p_dss_safety_back_free(const struct device *dev);
 void *am62p_dss_safety_buffer(const struct device *dev, uint32_t *width, uint32_t *height,
 			      uint32_t *stride_bytes);
+/* The safety layer's other buffer: the one the plane scans, or will scan
+ * once the last flip is latched. */
+void *am62p_dss_safety_front(const struct device *dev);
 /* Point the application plane at a new buffer (takes effect at the next vsync). */
 int am62p_dss_set_app_buffer(const struct device *dev, const struct am62p_dss_plane_cfg *cfg);
 int am62p_dss_enable_app_plane(const struct device *dev, bool enable);
@@ -75,6 +78,17 @@ int am62p_dss_wait_vsync(const struct device *dev, k_timeout_t timeout);
 /* seq of the application frame currently scanned out (exact: updated when the
  * hardware latched the commit at a vsync) */
 uint32_t am62p_dss_app_seq_shown(const struct device *dev);
+/* Every call above that writes the planes (set_app_buffer, enable_app_plane,
+ * safety_flip) is one commit. commit_count is the number made so far, read
+ * after the call returns; latched_count is the number the hardware has
+ * latched, updated at each vsync: once it reaches the value read after a
+ * commit, everything that commit wrote is on the panel. latched_count reads
+ * the hardware's GO bit, so it is current even before the vsync interrupt
+ * has run. Both wrap; compare with (int32_t)(latched - count) >= 0. Never
+ * ahead of the hardware: a commit can be reported one vsync late.
+ */
+uint32_t am62p_dss_commit_count(const struct device *dev);
+uint32_t am62p_dss_latched_count(const struct device *dev);
 typedef void (*am62p_dss_vsync_cb_t)(const struct device *dev, void *user);
 void am62p_dss_set_vsync_callback(const struct device *dev, am62p_dss_vsync_cb_t cb, void *user);
 void am62p_dss_get_stats(const struct device *dev, struct am62p_dss_stats *out);

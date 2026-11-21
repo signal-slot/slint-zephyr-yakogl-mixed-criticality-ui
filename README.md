@@ -69,6 +69,10 @@ The CI workflow (`.github/workflows/ci.yml`, with the workspace set-up in
   (`docs/build.md`).
 - A Slint checkout. `west update` puts one in `modules/lib/slint`, at the
   commit `west.yml` pins (the one the board builds were made with).
+- A checkout of [hwlayer-manager](https://github.com/signal-slot/hwlayer-manager),
+  the hardware composition engine the MCU firmware presents its planes
+  through. `west update` puts it in `modules/lib/hwlayer-manager`, which the
+  firmware builds find by themselves; elsewhere, set `MCUI_HWLAYER_DIR`.
 
 ### Workspace
 

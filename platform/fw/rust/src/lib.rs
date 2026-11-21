@@ -21,6 +21,11 @@ use slint::PhysicalSize;
 
 slint::include_modules!();
 
+// The composition engine's C functions (ce_*) are exported from this
+// staticlib; nothing in Rust calls them, so the crate is named to be linked.
+#[cfg(feature = "composition")]
+extern crate composition_ffi;
+
 // ---------------------------------------------------------------------------
 // C runtime glue (platform/fw/src/display_slint.c)
 // ---------------------------------------------------------------------------

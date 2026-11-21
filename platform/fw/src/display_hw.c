@@ -8,6 +8,12 @@
  * frames over by physical address; they are shown on the plane below the
  * safety layer only while the Supervisor reports the app alive.
  *
+ * Both planes are presented through the hardware composition engine
+ * (compositor.h, its AM62P backend ce_am62p.c): every change of the panel
+ * is one frame of both layers, and what is on the panel is what the engine
+ * reports presented, i.e. latched by the DSS.  A safety buffer is drawn into
+ * only while the engine says it is neither submitted nor on the panel.
+ *
  * Which of the two pictures the panel shows is decided here, and the change
  * never passes through a picture that is neither:
  *   - no application picture: the layer is opaque (its own background and
@@ -25,9 +31,10 @@
  * layer is rendered in its transparent form and latched in the dark, and is
  * kept current there (a few small rectangles a frame, not the 60 to 110 ms
  * opaque meter frame).  The vsync that latches the application's first frame
- * switches the backlight on, in the interrupt.  With no application picture
- * by CONFIG_MCUI_FW_FIRST_PICTURE_DEADLINE_MS the layer is rendered opaque,
- * as it was from the start before, and the backlight follows its latch.
+ * switches the backlight on, on the vsync thread right after it.  With no
+ * application picture by CONFIG_MCUI_FW_FIRST_PICTURE_DEADLINE_MS the layer
+ * is rendered opaque, as it was from the start before, and the backlight
+ * follows its latch.
  */
 
 #include "fw.h"
@@ -37,6 +44,8 @@
 #include <mcui/am62p_dss.h>
 #include <mcui/panel_sn65dsi83.h>
 #include <cluster/ipc.h>
+#include "compositor.h"
+#include "ce_am62p.h"
 #include "first_picture.h"
 #if DT_NODE_HAS_STATUS(DT_CHOSEN(zephyr_touch), okay)
 #include <zephyr/input/input.h>
@@ -47,27 +56,53 @@ LOG_MODULE_REGISTER(fw_display, CONFIG_MCUI_FW_LOG_LEVEL);
 static const struct device *dss = DEVICE_DT_GET(DT_CHOSEN(zephyr_display));
 /* the panel whose backlight this core switches, if the board has one */
 static const struct device *panel = DEVICE_DT_GET_ANY(mcui_sn65dsi83_lvds_panel);
+static struct ce_am62p backend;
+static K_SEM_DEFINE(vsync_sem, 0, 1); /* given by the backend at every vsync */
+
 static uint32_t *layer;
 static uint32_t layer_w, layer_h, layer_stride;
 static uint32_t frames;
 static uint32_t render_cycles_last, convert_cycles_last;
 static struct cluster_frame last_frame;
 static bool last_alive_rendered;
-/* The application plane.  Written by the link's RX thread (a frame arrived)
- * and by the main thread (the plane goes off); the RX thread is cooperative
- * and above main, so main takes the scheduler lock for its part.
+static uint32_t present_failures_logged;
+
+/* Buffer ids: the driver's two safety buffers, then the A53's frames. */
+#define SAFETY_ID_FIRST 1u
+#define APP_ID_FIRST    16u
+
+/* What is handed to the engine, and the frame built from it.  Written by the
+ * link's RX thread (a frame arrived) and by the main thread (the layer was
+ * drawn, the plane goes off), under frame_lock; the lock is held around
+ * fw_comp_present, so the engine's event callback must not take it.
  */
+static K_MUTEX_DEFINE(frame_lock);
 static volatile bool app_frame_live; /* the newest FRAME carries a running application's picture */
-static bool plane_on;                /* the plane is enabled, or its enable is on the way */
+static bool plane_on;                /* the application plane is in the frames presented */
+static uint32_t cur_app_id;          /* its buffer */
+static uint32_t cur_app_seq;
+static uint32_t cur_safety_id;       /* the safety buffer last handed over, 0: none */
+static bool cur_safety_opaque;       /* ... drawn opaque */
+static uint32_t next_app_id = APP_ID_FIRST;
+
+/* What the panel shows: the frame the engine last reported presented.
+ * Written by the vsync thread (the engine's event callback), read by the
+ * main and RX threads.
+ */
+static volatile bool os_valid;       /* something was presented */
+static volatile bool os_has_app;     /* the application plane is on, with a frame */
+static volatile uint32_t os_app_seq;
+static volatile uint32_t os_safety_id;
+static volatile bool os_safety_opaque;
+
 /* The safety layer on the panel: does the latched buffer cover the plane? */
-static bool flipped_opaque, front_opaque;
-/* The first picture (first_picture.h).  `first` changes in the vsync interrupt
- * (the light goes on) and on the main thread with interrupts locked (the
- * deadline); layer_flipped and flipped_opaque are written by the main thread
- * with interrupts locked, around the flip they describe.
+static bool front_opaque;
+/* The first picture (first_picture.h).  `first` changes on the vsync thread
+ * (the light goes on) and on the main thread with the scheduler locked (the
+ * deadline).
  */
 static struct first_picture first;
-static bool layer_flipped;         /* a rendered buffer has been handed to the DSS */
+static bool layer_flipped;         /* a rendered buffer has been handed over */
 static volatile bool rich_ui_seen; /* plat_rich_ui_alive() as the main thread last saw it */
 static uint32_t t_backlight_ms;
 static uint32_t t_init_ms, t_transparent_ms;
@@ -78,9 +113,17 @@ static uint32_t t_picture_seen_ms, t_open_render_start_ms, t_open_render_end_ms;
 static bool timeline_printed;
 /* the touch controller's longest poll so far and the uptime it began at */
 static uint32_t touch_longest_ms, touch_longest_at_ms;
-static K_SEM_DEFINE(vsync_sem, 0, 1);
-static uint32_t vsync_count;
 
+/* A frame's tag (compositor.h): what it carries, for when it is on the panel. */
+#define TAG_HAS_APP      BIT64(32)
+#define TAG_OPAQUE       BIT64(33)
+#define TAG_SAFETY_SHIFT 40
+
+static uint64_t frame_tag(bool has_app)
+{
+	return (has_app ? TAG_HAS_APP | cur_app_seq : 0) | (cur_safety_opaque ? TAG_OPAQUE : 0) |
+	       ((uint64_t)cur_safety_id << TAG_SAFETY_SHIFT);
+}
 
 static void backlight_on(void)
 {
@@ -90,64 +133,252 @@ static void backlight_on(void)
 	t_backlight_ms = k_uptime_get_32();
 }
 
-/* In the DSS interrupt, after the driver has taken note of what this vsync
- * latched.  While the panel is dark this is where it is lit: at the vsync
- * that put a whole picture on the planes, not a main-loop tick later.
+/* The safety buffer at ptr (one of the driver's two), registered on first
+ * sight.  0 if the engine refuses it.
  */
-static void dss_vsync_cb(const struct device *dev, void *user)
+static uint32_t safety_id_of(uint32_t *ptr)
 {
-	ARG_UNUSED(user);
-	if (!first_picture_lit(&first)) {
-		const struct first_picture_latched l = {
-			/* no flip in flight: the buffer last handed over is the one shown */
-			.layer = layer_flipped && am62p_dss_safety_back_free(dev),
-			.layer_opaque = flipped_opaque,
-			.app_picture = rich_ui_seen && app_frame_live &&
-				       am62p_dss_app_plane_on_screen(dev),
-		};
+	const struct fw_comp_buffer *b = fw_comp_find_pa((uintptr_t)ptr);
 
-		if (first_picture_latch(&first, &l)) {
-			backlight_on();
-		}
+	if (b != NULL) {
+		return b->id;
 	}
-	vsync_count++;
-	k_sem_give(&vsync_sem);
+	static uint32_t next = SAFETY_ID_FIRST;
+	const struct fw_comp_buffer nb = {
+		.id = next,
+		.pa = (uintptr_t)ptr,
+		.width = layer_w,
+		.height = layer_h,
+		.stride_bytes = layer_stride,
+		.format = CE_FORMAT_ARGB8888,
+	};
+
+	if (fw_comp_add(&nb, false) != CE_OK) {
+		return 0;
+	}
+	next++;
+	return nb.id;
 }
 
-/* Forward every vsync to the A53 so its compositor runs at the panel rate. */
+static uint32_t ce_format_of(uint32_t cluster_fmt)
+{
+	switch (cluster_fmt) {
+	case CLUSTER_FRAME_FMT_RGB565:
+		return CE_FORMAT_RGB565;
+	case CLUSTER_FRAME_FMT_ARGB8888:
+		return CE_FORMAT_ARGB8888;
+	case CLUSTER_FRAME_FMT_XRGB8888:
+		return CE_FORMAT_XRGB8888;
+	default:
+		return 0;
+	}
+}
+
+/* The application's frame f as an engine buffer: the one registered at its
+ * address when that has the same shape, else a new one.  Buffers of the
+ * application that are idle make room.  frame_lock held.  0 when refused.
+ */
+static uint32_t app_id_of(const struct cluster_frame *f)
+{
+	const struct fw_comp_buffer *b = fw_comp_find_pa((uintptr_t)f->pa);
+	uint32_t format = ce_format_of(f->format);
+
+	if (format == 0U) {
+		return 0;
+	}
+	if (b != NULL && b->width == f->width && b->height == f->height &&
+	    b->stride_bytes == f->stride_bytes && b->format == format) {
+		fw_comp_set_seq(b->id, f->seq);
+		return b->id;
+	}
+	if (b != NULL && fw_comp_remove(b->id) != CE_OK) {
+		return 0; /* the old shape is still on the panel */
+	}
+	const struct fw_comp_buffer nb = {
+		.id = next_app_id,
+		.pa = (uintptr_t)f->pa,
+		.width = f->width,
+		.height = f->height,
+		.stride_bytes = f->stride_bytes,
+		.format = format,
+		.seq = f->seq,
+	};
+	int rc = fw_comp_add(&nb, true);
+
+	/* Full: forget the application's buffers the engine holds no more. */
+	for (uint32_t id = APP_ID_FIRST; rc == CE_ERR_BUFFER_TABLE_FULL && id < next_app_id; id++) {
+		if (id != cur_app_id && fw_comp_remove(id) == CE_OK) {
+			rc = fw_comp_add(&nb, true);
+		}
+	}
+	if (rc != CE_OK) {
+		return 0;
+	}
+	next_app_id++;
+	return nb.id;
+}
+
+/* Hands the panel's content to the engine: the application plane when it is
+ * on, under the safety layer.  frame_lock held.
+ */
+static int present_frame(void)
+{
+	bool has_app = plane_on && cur_app_id != 0U;
+	ce_layer layers[2];
+	size_t n = 0;
+
+	if (cur_safety_id == 0U) {
+		return 0; /* nothing drawn yet: the panel keeps its first picture */
+	}
+	const struct fw_comp_buffer *app = has_app ? fw_comp_get(cur_app_id) : NULL;
+
+	if (app != NULL) {
+		layers[n++] = (ce_layer){
+			.buffer = cur_app_id,
+			.source = {0, 0, app->width, app->height},
+			.destination = {0, 0, layer_w, layer_h},
+			.z_order = 0,
+			.alpha = CE_ALPHA_OPAQUE,
+			.blend = CE_BLEND_OPAQUE,
+		};
+	}
+	layers[n++] = (ce_layer){
+		.buffer = cur_safety_id,
+		.source = {0, 0, layer_w, layer_h},
+		.destination = {0, 0, layer_w, layer_h},
+		.z_order = 1,
+		.alpha = CE_ALPHA_OPAQUE,
+		.blend = CE_BLEND_PREMULTIPLIED,
+	};
+	int rc = fw_comp_present(layers, n, frame_tag(app != NULL));
+
+	if (rc != CE_OK && present_failures_logged < 8U) {
+		struct fw_comp_stats st;
+
+		fw_comp_get_stats(&st);
+		present_failures_logged++;
+		LOG_ERR("present refused: %d (layer %u, reasons 0x%x)", rc, st.last_error.layer,
+			st.last_error.reasons);
+	}
+	return rc;
+}
+
+/* The engine's events, on the vsync thread. */
+static void comp_event(const ce_event *e, uint64_t tag, void *user)
+{
+	ARG_UNUSED(user);
+	if (e->kind != CE_EVENT_PRESENTED) {
+		return;
+	}
+	os_has_app = (tag & TAG_HAS_APP) != 0U;
+	if (os_has_app) {
+		os_app_seq = (uint32_t)tag;
+	}
+	os_safety_id = (uint32_t)(tag >> TAG_SAFETY_SHIFT) & 0xffu;
+	os_safety_opaque = (tag & TAG_OPAQUE) != 0U;
+	os_valid = true;
+}
+
+/* At every vsync, after the engine's events.  While the panel is dark this is
+ * where it is lit: at the vsync that put a whole picture on the planes.
+ */
+static void vsync_light(void)
+{
+	if (first_picture_lit(&first) || !os_valid) {
+		return;
+	}
+	k_sched_lock();
+	const struct first_picture_latched l = {
+		/* no flip in flight: the buffer last handed over is the one shown */
+		.layer = layer_flipped && os_safety_id == cur_safety_id,
+		.layer_opaque = os_safety_opaque,
+		.app_picture = rich_ui_seen && app_frame_live && os_has_app,
+	};
+
+	if (first_picture_latch(&first, &l)) {
+		backlight_on();
+	}
+	k_sched_unlock();
+}
+
+/* Takes the engine's events at every vsync, lights the panel when its first
+ * picture is there, and forwards the vsync to the A53 so its compositor runs
+ * at the panel rate.
+ */
 static void vsync_thread(void *a, void *b, void *c)
 {
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
 	for (;;) {
-		if (k_sem_take(&vsync_sem, K_MSEC(100)) == 0) {
-			struct cluster_vsync v = { .count = vsync_count,
-						  .app_seq_shown = am62p_dss_app_seq_shown(dss) };
+		/* Without vsyncs (the output stalled) the engine is still polled
+		 * every 100 ms: that is where an overdue latch is reported.
+		 */
+		bool vsync = k_sem_take(&vsync_sem, K_MSEC(100)) == 0;
+
+		if (layer == NULL) {
+			continue;
+		}
+		(void)fw_comp_poll(comp_event, NULL);
+		vsync_light();
+		if (vsync) {
+			struct cluster_vsync v = {.count = backend.vsyncs,
+						  .app_seq_shown = os_app_seq};
 
 			fw_link_send_vsync(&v);
 		}
 	}
 }
 
-K_THREAD_DEFINE(fw_vsync_tid, 1536, vsync_thread, NULL, NULL, NULL, -1, 0, 0);
+K_THREAD_DEFINE(fw_vsync_tid, 2048, vsync_thread, NULL, NULL, NULL, -1, 0, 0);
 
 int fw_display_init(void)
 {
-	if (!device_is_ready(dss)) {
+	int rc = ce_am62p_init(&backend, dss, &vsync_sem);
+
+	if (rc != 0) {
 		LOG_ERR("DSS not ready: safety layer will not be shown");
-		return -ENODEV;
+		return rc;
+	}
+	/* a bound on the latch: a vsync is 16 ms, a stuck GO shows here */
+	rc = fw_comp_init(&ce_am62p_ops, &backend, 100);
+	if (rc != 0) {
+		LOG_ERR("composition engine did not start: safety layer will not be shown");
+		return rc;
 	}
 	layer = am62p_dss_safety_buffer(dss, &layer_w, &layer_h, &layer_stride);
 	LOG_INF("safety layer %ux%u ARGB8888 at %p", layer_w, layer_h, layer);
+	/* The buffer the safety plane scans from the start (cleared by the
+	 * driver) is the engine's first frame, so that it is never drawn into
+	 * before a flip away from it has latched.  Both buffers are known from
+	 * here on.
+	 */
+	uint32_t front_id = safety_id_of(am62p_dss_safety_front(dss));
+
+	if (front_id == 0U || fw_comp_finish_write(front_id) != CE_OK ||
+	    safety_id_of(layer) == 0U) {
+		LOG_ERR("safety buffers refused by the engine: safety layer will not be shown");
+		layer = NULL;
+		return -EIO;
+	}
+	k_mutex_lock(&frame_lock, K_FOREVER);
+	cur_safety_id = front_id;
+	cur_safety_opaque = false; /* cleared: transparent */
+	rc = present_frame();
+	k_mutex_unlock(&frame_lock);
+	if (rc != CE_OK) {
+		layer = NULL;
+		return -EIO;
+	}
 	if (fw_display_slint_init(layer_w, layer_h) != 0) {
 		LOG_ERR("Slint safety layer failed to start; the panel stays blank");
 		layer = NULL;
 		return -EIO;
 	}
-	(void)am62p_dss_safety_premultiplied(dss, true);
 	first_picture_init(&first, IS_ENABLED(CONFIG_MCUI_FW_FIRST_PICTURE_COMPOSED)
 					   ? CONFIG_MCUI_FW_FIRST_PICTURE_DEADLINE_MS : 0);
-	am62p_dss_set_vsync_callback(dss, dss_vsync_cb, NULL);
 	t_init_ms = k_uptime_get_32();
-	int rc = am62p_dss_output_enable(dss, true);
+	rc = am62p_dss_output_enable(dss, true);
 
 	if (first_picture_lit(&first)) {
 		/* not held dark: lit from the start, whoever left the backlight off */
@@ -157,15 +388,15 @@ int fw_display_init(void)
 }
 
 /* The picture the layer is drawn for: the application's only when the
- * Supervisor reports it running, its newest frame is a live one and the DSS
- * shows the plane.
+ * Supervisor reports it running, its newest frame is a live one and the
+ * panel shows the plane.
  */
 static bool app_picture_shown(const struct plat *p)
 {
 	bool rich = plat_rich_ui_alive(p);
-	bool shown = rich && app_frame_live && am62p_dss_app_plane_on_screen(dss);
+	bool shown = rich && app_frame_live && os_has_app;
 
-	rich_ui_seen = rich; /* for the vsync interrupt, which cannot take the model's lock */
+	rich_ui_seen = rich; /* for the vsync thread, which cannot take the model's lock */
 
 	if (shown && t_picture_seen_ms == 0U) {
 		t_picture_seen_ms = k_uptime_get_32();
@@ -180,12 +411,12 @@ static bool app_picture_shown(const struct plat *p)
 static bool layer_alive_now(const struct plat *p)
 {
 	bool shown = app_picture_shown(p);
-	unsigned int key = irq_lock();
 
+	k_sched_lock(); /* against the vsync thread, which lights the panel */
 	(void)first_picture_deadline(&first, k_uptime_get_32(), shown);
 	bool alive = first_picture_layer_alive(&first, shown);
 
-	irq_unlock(key);
+	k_sched_unlock();
 	return alive;
 }
 
@@ -252,15 +483,20 @@ int fw_display_render(struct plat *p)
 	if (layer == NULL) {
 		return 0;
 	}
-	/* Ownership: the back buffer is ours only once the previous flip has been
-	 * latched; until then it is the one being scanned out.  Try again next tick.
+	/* Ownership: the back buffer is ours only while the engine has it neither
+	 * submitted nor on the panel; until then it is (or is about to be) the
+	 * one being scanned out.  Try again next tick.
 	 */
-	if (!am62p_dss_safety_back_free(dss)) {
+	uint32_t *back = am62p_dss_safety_buffer(dss, &layer_w, &layer_h, &layer_stride);
+	uint32_t back_id = safety_id_of(back);
+	int st = back_id != 0U ? fw_comp_state(back_id) : CE_BUFFER_UNKNOWN;
+
+	if (st != CE_BUFFER_WRITABLE && st != CE_BUFFER_READY) {
 		render_deferred++;
 		return -EBUSY;
 	}
 	/* the last flip is on the panel */
-	front_opaque = flipped_opaque;
+	front_opaque = os_safety_opaque;
 	if (first_picture_lit(&first) && !front_opaque && last_alive_rendered &&
 	    t_transparent_ms == 0U) {
 		t_transparent_ms = k_uptime_get_32();
@@ -276,12 +512,15 @@ int fw_display_render(struct plat *p)
 	 * still transparent until its next repaint.
 	 */
 	if (plane_on && front_opaque && !app_frame_live) {
-		k_sched_lock();
-		if (!app_frame_live) {
-			(void)am62p_dss_enable_app_plane(dss, false);
+		k_mutex_lock(&frame_lock, K_FOREVER);
+		/* only under the opaque layer that is on the panel */
+		if (!app_frame_live && cur_safety_id == os_safety_id && cur_safety_opaque) {
 			plane_on = false;
+			if (present_frame() != CE_OK) {
+				plane_on = true; /* refused: try again next render */
+			}
 		}
-		k_sched_unlock();
+		k_mutex_unlock(&frame_lock);
 	}
 	/* Redraw only when the content can have changed: a new platform snapshot
 	 * (10 Hz), the indicator blink phase, or whether the application's
@@ -318,7 +557,10 @@ int fw_display_render(struct plat *p)
 	if (full_frames_left > 0) {
 		full_frames_left--;
 	}
-	uint32_t *back = am62p_dss_safety_buffer(dss, &layer_w, &layer_h, &layer_stride);
+	if (fw_comp_begin_write(back_id) != CE_OK) {
+		render_deferred++; /* taken by the display since the check above */
+		return -EBUSY;
+	}
 	uint32_t t0 = k_cycle_get_32();
 	bool first_open = alive && t_open_render_start_ms == 0U;
 
@@ -332,27 +574,43 @@ int fw_display_render(struct plat *p)
 		t_open_render_end_ms = k_uptime_get_32();
 	}
 	if (drawn <= 0) {
-		/* nothing changed on screen (or the renderer is down): no flip */
+		/* nothing changed on screen (or the renderer is down): no flip; the
+		 * buffer stays writable for the next render
+		 */
 		return 0;
 	}
 	uint32_t t1 = k_cycle_get_32();
 
 	sys_cache_data_flush_range(back, layer_h * layer_stride);
-	/* the flip and what it carries, as one step for the vsync interrupt */
-	unsigned int key = irq_lock();
+	(void)fw_comp_finish_write(back_id);
+	/* the flip and what it carries, as one frame */
+	k_mutex_lock(&frame_lock, K_FOREVER);
+	uint32_t prev_id = cur_safety_id;
+	bool prev_opaque = cur_safety_opaque;
 
-	(void)am62p_dss_safety_flip(dss);
-	flipped_opaque = !alive;
-	layer_flipped = true;
-	irq_unlock(key);
+	cur_safety_id = back_id;
+	cur_safety_opaque = !alive;
+	bool presented = present_frame() == CE_OK;
+
+	if (presented) {
+		layer_flipped = true;
+	} else {
+		/* refused: nothing changed on the panel; the buffer is drawn again */
+		cur_safety_id = prev_id;
+		cur_safety_opaque = prev_opaque;
+		last_alive_rendered = !alive;
+	}
+	k_mutex_unlock(&frame_lock);
 	render_cycles_last = t1 - t0;
 	convert_cycles_last = k_cycle_get_32() - t1;
-	frames++;
-	/* The model's frame counter follows the layer that is actually on the
-	 * panel: the Supervisor and the safety layer itself read it as the sign
-	 * that the R5F still draws.
-	 */
-	p->safety_frame++;
+	if (presented) {
+		frames++;
+		/* The model's frame counter follows the layer that is actually on
+		 * the panel: the Supervisor and the safety layer itself read it as
+		 * the sign that the R5F still draws.
+		 */
+		p->safety_frame++;
+	}
 	return 0;
 }
 
@@ -367,24 +625,30 @@ void fw_display_on_frame(const struct cluster_frame *f)
 		app_frame_live = false;
 		return;
 	}
-	struct am62p_dss_plane_cfg cfg = {
-		.pa = (uintptr_t)f->pa, .width = f->width, .height = f->height,
-		.stride_bytes = f->stride_bytes, .format = f->format, .seq = f->seq,
-	};
+	k_mutex_lock(&frame_lock, K_FOREVER);
+	uint32_t id = app_id_of(f);
 
-	if (am62p_dss_set_app_buffer(dss, &cfg) != 0) {
-		return;
-	}
-	/* One GO per frame: set_app_buffer commits the new address; enabling the
-	 * plane again would issue a second GO and stall a whole vsync.  The first
-	 * frame comes on under the opaque layer; fw_display_render() opens the
-	 * layer when the DSS reports the plane latched.
-	 */
-	if (!plane_on) {
-		(void)am62p_dss_enable_app_plane(dss, true);
+	if (id != 0U) {
+		/* One frame per application frame: the first comes on under the
+		 * opaque layer; fw_display_render() opens the layer when the engine
+		 * reports the plane on the panel.
+		 */
+		uint32_t prev_id = cur_app_id;
+		uint32_t prev_seq = cur_app_seq;
+		bool prev_on = plane_on;
+
+		cur_app_id = id;
+		cur_app_seq = f->seq;
 		plane_on = true;
+		if (present_frame() == CE_OK) {
+			app_frame_live = true;
+		} else {
+			cur_app_id = prev_id;
+			cur_app_seq = prev_seq;
+			plane_on = prev_on;
+		}
 	}
-	app_frame_live = true;
+	k_mutex_unlock(&frame_lock);
 }
 
 void fw_display_first_picture(const char **state, uint32_t *backlight_ms)

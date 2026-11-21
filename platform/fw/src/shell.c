@@ -117,6 +117,7 @@ static int cmd_release(const struct shell *sh, size_t argc, char **argv)
 
 #if defined(CONFIG_MCUI_FW_DISPLAY_DSS)
 #include <mcui/am62p_dss.h>
+#include "compositor.h"
 static int cmd_dss(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
@@ -146,6 +147,14 @@ static int cmd_dss(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "first picture: %s, backlight on at %u ms", fp_state, fp_ms);
 	shell_print(sh, "link: hb_rx=%u max_hb_gap=%u ms max_drain_gap=%u ms", ls.hb_rx, ls.max_hb_gap_ms,
 		    ls.max_drain_gap_ms);
+	struct fw_comp_stats cs;
+
+	fw_comp_get_stats(&cs);
+	shell_print(sh, "engine: presents=%u refused=%u (last %d, layer %u, reasons 0x%x) presented=%u "
+		    "dropped=%u latch_timeouts=%u poll_errors=%u tag_overruns=%u",
+		    cs.presents, cs.present_failures, cs.last_error.status, cs.last_error.layer,
+		    cs.last_error.reasons, cs.presented, cs.dropped, cs.latch_timeouts,
+		    cs.poll_errors, cs.tag_overruns);
 	return 0;
 }
 #endif

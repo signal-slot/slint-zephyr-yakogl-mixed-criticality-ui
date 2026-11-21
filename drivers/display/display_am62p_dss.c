@@ -132,6 +132,13 @@ struct dss_data {
 	bool app_enable_pending;  /* the plane's enable bits written, not yet latched */
 	bool app_on_screen;       /* the latched state: the plane is enabled on the panel */
 	bool safety_flip_pending; /* BA written, not yet latched at a vsync */
+	/* Commits (am62p_dss_commit_count()): counted by vp_go() once the GO
+	 * that carries the values is armed; go_latched takes go_count at each
+	 * vsync that finds GO clear, i.e. every commit counted by then is on
+	 * the panel.
+	 */
+	atomic_t go_count;
+	atomic_t go_latched;
 };
 
 /* Safety layer framebuffer: ARGB8888, in DDR so the DSS can fetch it. */
@@ -186,7 +193,9 @@ static int vp_go(const struct device *dev)
 	mem_addr_t vp = cfg->regs->vp[cfg->vp_idx];
 
 	if (!(rd(vp, VP_CONTROL) & VP_CONTROL_ENABLE)) {
-		return 0; /* not running: registers apply directly at enable */
+		/* not running: registers apply directly at enable */
+		atomic_set(&data->go_latched, atomic_inc(&data->go_count) + 1);
+		return 0;
 	}
 	/* Shadow registers are latched at the vsync after GO is set.  Two writers
 	 * (application frames every vsync, the safety layer at ~10 Hz) share one
@@ -196,9 +205,15 @@ static int vp_go(const struct device *dev)
 	 */
 	if (rd(vp, VP_CONTROL) & VP_CONTROL_GOBIT) {
 		data->stats.go_waits++; /* "piggybacked" on a pending GO */
-		return 0;
+	} else {
+		fld(vp, VP_CONTROL, VP_CONTROL_GOBIT, 1);
 	}
-	fld(vp, VP_CONTROL, VP_CONTROL_GOBIT, 1);
+	/* Counted only after GO is armed: a vsync between the writes and this
+	 * point finds GO either clear (nothing latched, the count not taken
+	 * yet) or still set; either way this commit is reported a frame late,
+	 * never early.
+	 */
+	atomic_inc(&data->go_count);
 	return 0;
 }
 
@@ -304,6 +319,7 @@ static void dss_isr(const struct device *dev)
 			 * buffer it may draw into again.
 			 */
 			if (!(rd(cfg->regs->vp[cfg->vp_idx], VP_CONTROL) & VP_CONTROL_GOBIT)) {
+				atomic_set(&data->go_latched, atomic_get(&data->go_count));
 				if (data->app_commit_pending) {
 					data->app_seq_shown = data->app_seq_pending;
 					data->app_commit_pending = false;
@@ -356,6 +372,13 @@ void *am62p_dss_safety_buffer(const struct device *dev, uint32_t *width, uint32_
 	*height = SAFETY_H;
 	*stride_bytes = SAFETY_W * 4;
 	return data->safety_back;
+}
+
+void *am62p_dss_safety_front(const struct device *dev)
+{
+	struct dss_data *data = dev->data;
+
+	return data->safety_fb;
 }
 
 int am62p_dss_set_app_buffer(const struct device *dev, const struct am62p_dss_plane_cfg *cfg)
@@ -485,6 +508,31 @@ int am62p_dss_output_enable(const struct device *dev, bool enable)
 	fld(vp, VP_CONTROL, VP_CONTROL_ENABLE, enable ? 1 : 0);
 	data->output_enabled = enable;
 	return 0;
+}
+
+uint32_t am62p_dss_commit_count(const struct device *dev)
+{
+	struct dss_data *data = dev->data;
+
+	return (uint32_t)atomic_get(&data->go_count);
+}
+
+uint32_t am62p_dss_latched_count(const struct device *dev)
+{
+	const struct dss_config *cfg = dev->config;
+	struct dss_data *data = dev->data;
+	/* The count first: one taken after GO was found clear could include a
+	 * commit armed in between, which has not latched.
+	 */
+	uint32_t count = (uint32_t)atomic_get(&data->go_count);
+
+	/* GO clear now: every commit counted before this read has latched,
+	 * whether or not the vsync interrupt has run yet.
+	 */
+	if (!(rd(cfg->regs->vp[cfg->vp_idx], VP_CONTROL) & VP_CONTROL_GOBIT)) {
+		return count;
+	}
+	return (uint32_t)atomic_get(&data->go_latched);
 }
 
 uint32_t am62p_dss_app_seq_shown(const struct device *dev)

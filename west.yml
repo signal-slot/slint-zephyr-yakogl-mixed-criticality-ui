@@ -16,6 +16,8 @@ manifest:
       url-base: https://github.com/zephyrproject-rtos
     - name: slint
       url-base: https://github.com/slint-ui
+    - name: signal-slot
+      url-base: https://github.com/signal-slot
   projects:
     - name: zephyr
       remote: zephyrproject
@@ -38,3 +40,10 @@ manifest:
       revision: 17a5f3ff8da2f30798700499c56a6ae8c29fc3bd
       path: modules/lib/slint
       clone-depth: 1
+    # The hardware composition engine: the MCU firmware presents its planes
+    # through it (platform/fw/src/compositor.c). Not a Zephyr module: the
+    # firmware's Rust crate takes it by path (platform/fw/rust/hwlayer.cmake).
+    - name: hwlayer-manager
+      remote: signal-slot
+      revision: 20b885936c6623489144e3d89750194dcf7b4d90
+      path: modules/lib/hwlayer-manager

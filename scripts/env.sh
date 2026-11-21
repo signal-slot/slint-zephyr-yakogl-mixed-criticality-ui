@@ -14,6 +14,9 @@
 #                          only for the real-GPU builds (default: ../yakogl
 #                          next to this repository, when it exists)
 #   MCUI_SLINT_DIR       a Slint checkout, for the Slint firmware and apps
+#   MCUI_HWLAYER_DIR     a hwlayer-manager checkout, for the MCU firmware
+#                        (default: the workspace's modules/lib/hwlayer-manager,
+#                        found by platform/fw/rust/hwlayer.cmake itself)
 #   MCUI_EXTRA_MODULES   overrides the module list built from the above
 if [ -z "${ZEPHYR_WORKSPACE:-}" ]; then
   echo "scripts/env.sh: set ZEPHYR_WORKSPACE to the west workspace first" >&2
