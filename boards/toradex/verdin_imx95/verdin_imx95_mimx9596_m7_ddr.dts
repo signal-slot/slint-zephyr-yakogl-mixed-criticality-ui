@@ -88,6 +88,10 @@
 	pixel-format = <PANEL_PIXEL_FORMAT_ARGB_8888>;
 	video-pll-vco-mhz = <3360>;
 	video-pll-mhz = <420>;
+	/* The A55's frames: the Supervisor's memory (yakogl's verdin_imx95 A55
+	 * board, 0xD0000000, 256 MiB), which the System Manager's
+	 * configuration lets this core's domain read (boot-imx95/patches). */
+	app-window = <0xd0000000 0x10000000>;
 	status = "okay";
 
 	/* The stream from the DPU to the DSI host. The host takes its sync

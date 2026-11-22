@@ -56,6 +56,8 @@ struct dpu_config {
 	uint32_t pixel_clock_hz;
 	uint32_t video_pll_vco_mhz;
 	uint32_t video_pll_mhz;
+	uint64_t app_window_base; /* app-window; size 0: none */
+	uint64_t app_window_size;
 };
 
 struct dpu_data {
@@ -240,8 +242,19 @@ int imx95_dpu_set_app_buffer(const struct device *dev, const struct imx95_dpu_pl
 	uint8_t bpp;
 
 	if (p->pa == 0U || p->width == 0U || p->height == 0U || p->width > PANEL_W ||
-	    p->height > PANEL_H || p->pa > UINT32_MAX || app_format(p->format, &px, &bpp) != 0) {
+	    p->height > PANEL_H || p->pa > UINT32_MAX || app_format(p->format, &px, &bpp) != 0 ||
+	    p->stride_bytes < p->width * (bpp / 8U)) {
 		return -EINVAL;
+	}
+	if (cfg->app_window_size != 0U) {
+		/* the whole frame inside what this core's domain may read */
+		const uint64_t end = p->pa + (uint64_t)p->stride_bytes * p->height;
+
+		if (p->pa < cfg->app_window_base ||
+		    end > cfg->app_window_base + cfg->app_window_size) {
+			data->stats.app_refused++;
+			return -EINVAL;
+		}
 	}
 	DPU_SrcBufferGetDefaultConfig(&sb);
 	sb.baseAddr = (uint32_t)p->pa;
@@ -487,6 +500,10 @@ static const struct dpu_config dpu_config0 = {
 	.pixel_clock_hz = DT_PROP(TIMINGS, clock_frequency),
 	.video_pll_vco_mhz = DT_INST_PROP(0, video_pll_vco_mhz),
 	.video_pll_mhz = DT_INST_PROP(0, video_pll_mhz),
+	.app_window_base = COND_CODE_1(DT_INST_NODE_HAS_PROP(0, app_window),
+				       (DT_INST_PROP_BY_IDX(0, app_window, 0)), (0)),
+	.app_window_size = COND_CODE_1(DT_INST_NODE_HAS_PROP(0, app_window),
+				       (DT_INST_PROP_BY_IDX(0, app_window, 1)), (0)),
 };
 static struct dpu_data dpu_data0;
 

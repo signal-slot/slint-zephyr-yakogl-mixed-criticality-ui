@@ -26,3 +26,10 @@ properties:
     description: |
       VIDEOPLL1, the parent of DISP1PIX and of the D-PHY's PLL bypass. The
       pixel clock (display-timings clock-frequency) must divide it exactly.
+  app-window:
+    type: array
+    description: |
+      <base size>: the memory the application plane's frames must lie in,
+      what this core's domain may read of the other core's memory (the
+      System Manager's configuration). A frame outside it is refused
+      instead of being fetched. Without it, any 32-bit address is taken.

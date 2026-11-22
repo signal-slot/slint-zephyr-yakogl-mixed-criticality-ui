@@ -45,6 +45,7 @@ struct imx95_dpu_stats {
 	uint32_t sync_lost;    /* FrameGen0 lost its primary sync */
 	uint32_t safety_flips;
 	uint32_t trigger_waits; /* commits that rode on a trigger not loaded yet */
+	uint32_t app_refused;  /* frames outside the app-window (devicetree) */
 	uint32_t first_safety_latch_ms;
 	uint32_t first_app_latch_ms;
 	bool app_plane_enabled;

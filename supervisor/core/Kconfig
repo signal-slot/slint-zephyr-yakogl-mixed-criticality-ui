@@ -13,6 +13,7 @@ config MCUI_AUTOSTART_APP
 choice MCUI_PANEL
 	prompt "Panel the Supervisor draws for"
 	default CLUSTER_PANEL_1280X800 if BOARD_VERDIN_IMX8MP
+	default CLUSTER_PANEL_1280X800 if BOARD_VERDIN_IMX95
 	default CLUSTER_PANEL_1024X600
 	help
 	  The panel of the target, in pixels. One choice sizes everything on
