@@ -43,8 +43,14 @@ Hardware used
   shared memory at 0x84000000 (2 MiB, not cached here), the doorbell on MU7
   (this core has its B side) without data (``MCUI_FW_LINK_MBOX``).
 
-Not yet: the A55's side of the link, the demo inputs
-(``docs/imx95-pre-study.md``, ``docs/imx95-m7-display.md``).
+* Demo inputs (``ddr``): as on the AM62P, the touch controller (polled over
+  LPI2C3), the demo autopilot (``MCUI_FW_DEMO_AUTOREFUEL``) and the shell's
+  ``plat set``. No buttons: the AM62P's ``gpio-keys`` node is disabled too,
+  its pins not being wired.
+
+The A55's side of the link is in ``supervisor/boards/verdin_imx95_mimx9596_a55``
+(``.overlay``, ``.conf``); the Supervisor does not link for this board yet
+(yakogl #9043, ``docs/imx95-m7-display.md``).
 
 Building
 ********
