@@ -72,6 +72,10 @@ A53 側のクラスタアプリは `CONFIG_MCUI_AUTOSTART_APP`（既定 `cluster
 - **デモモード（自動給油）**: R5F シェルの `plat demo on`。燃料 0 で停車後に自動でノズルを挿し、満タンに
   なったら元のアクセル開度に戻して再発進する。`plat demo off` で解除。既定 y（Kconfig
   `MCUI_FW_DEMO_AUTOREFUEL`）。実機で満タン→空→自動給油→再発進の 1 サイクルを確認済み。
+  2026-11-23 の AM62P（SBL 起動）では、燃料が空になったのは起動から 5 分 15 秒後で、停車して給油されるまでの
+  約 14 秒に `apps/cluster` が 14 回 fault して再起動した（`range index: no fuel`、BRK による panic のトラップ）。
+  給油のあとは fault しない。fault の回数は満タンから空までの 1 サイクルごとに増えるので、長く動かすと
+  `mcui app list` の `faults` は大きくなる（2026-11-21 には 24 分で 53）。
 - **安全層のデザイン強制**: `plat scene auto|cluster|medical`。
 
 注意: 実機ではアプリの再ロード（stop→start / フォールト再起動）が MMU 権限フォールトになる既知問題がある
