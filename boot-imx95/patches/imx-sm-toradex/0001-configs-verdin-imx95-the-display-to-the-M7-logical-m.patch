@@ -1,0 +1,196 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tasuku Suzuki <tasuku.suzuki@signal-slot.co.jp>
+Date: Sun, 22 Nov 2026 09:59:16 +0900
+Subject: [PATCH] configs: verdin-imx95: the display to the M7 logical machine
+
+The mixed-criticality UI's safety layer runs on the M7 and owns the
+display: the display controller and its CSRs, the DSI host and PHY, the
+video PLL and the pixel clock, LPI2C2 (the module's I/O expander) and
+LPI2C3 (the DSI connector's bus), and the pads of the bridge's reset
+(XSPI1_DATA6), the backlight (GPIO_IO19) and LPI2C3 (GPIO_IO28/29). The
+M7 shares GPIO2 and GPIO5 with the A55, which keeps them.
+
+The A55's non-secure world no longer reaches 0x80000000-0x83FFFFFF, the
+M7's image; 0x84000000-0x87FFFFFF stays shared (the A55's frames and the
+link).
+---
+ configs/verdin-imx95.cfg | 76 +++++++++++++++++++++++-----------------
+ 1 file changed, 44 insertions(+), 32 deletions(-)
+
+diff --git a/configs/verdin-imx95.cfg b/configs/verdin-imx95.cfg
+index 88de0c0..4ced141 100755
+--- a/configs/verdin-imx95.cfg
++++ b/configs/verdin-imx95.cfg
+@@ -391,6 +391,9 @@ RTC                       PRIV
+ SENSOR_TEMP_ANA           ALL
+ SYS                       ALL
+ 
++# The display (mixed-criticality UI): the pixel clock
++CLOCK_DISP1PIX            ALL
++
+ # Resources
+ 
+ M7P                 OWNER  # CPUs must be first
+@@ -415,10 +418,48 @@ TSTMR2              OWNER
+ V2X_SHE1            OWNER
+ WDOG5               OWNER
+ 
++# The display, owned by this LM (mixed-criticality UI): the display
++# controller and its CSRs, the DSI host and PHY, the video PLL, the
++# module's I/O expander bus (LPI2C2) and the DSI connector's bus (LPI2C3).
++# GPIO2 and GPIO5 stay the A55's; this LM uses pin 19 and pin 6 of them.
++
++BLK_CTRL_DISPLAYMIX OWNER
++DC                  OWNER
++DC0                 OWNER
++DC1                 OWNER
++DC_2DBLIT           OWNER
++DC_BLITINT          OWNER
++DC_CMDSEQ           OWNER
++DC_DISPENG          OWNER
++DC_DISPENG_INT      OWNER
++DC_FL0              OWNER
++DC_FL1              OWNER
++DC_INT_CTL          OWNER
++DC_PIXENGINE        OWNER
++DC_XPC              OWNER
++DC_YUV0             OWNER
++DC_YUV1             OWNER
++DC_YUV2             OWNER
++DC_YUV3             OWNER
++LPI2C2              OWNER
++LPI2C3              OWNER
++LVDS                OWNER
++MIPI_DSI            OWNER
++MIPI_PHY            OWNER
++VIDEO_PLL1          OWNER
++GPIO2               ACCESS
++GPIO5               ACCESS
++
+ # Pins
+ 
+ PIN_GPIO_IO14       ACCESS
+ PIN_GPIO_IO15       ACCESS
++PIN_GPIO_IO19       OWNER
++PIN_GPIO_IO28       OWNER
++PIN_GPIO_IO29       OWNER
++PIN_I2C2_SCL        OWNER
++PIN_I2C2_SDA        OWNER
++PIN_XSPI1_DATA6     OWNER
+ PIN_UART2_RXD       ACCESS
+ PIN_UART2_TXD       ACCESS
+ 
+@@ -581,7 +622,6 @@ BRD_SM_SENSOR_TEMP_PF09   ALL
+ BRD_SM_SENSOR_TEMP_PF5301 SET
+ BRD_SM_SENSOR_TEMP_PF5302 SET
+ BUTTON                    ALL, test
+-CLOCK_DISP1PIX            ALL
+ CLOCK_EXT                 ALL
+ CLOCK_EXT1                ALL
+ CLOCK_EXT2                ALL
+@@ -606,7 +646,6 @@ SYS                       NOTIFY
+ 
+ ADC                 OWNER
+ BLK_CTRL_CAMERAMIX  OWNER
+-BLK_CTRL_DISPLAYMIX OWNER
+ BLK_CTRL_HSIOMIX    OWNER
+ BLK_CTRL_NETCMIX    OWNER
+ BLK_CTRL_NPUMIX     OWNER
+@@ -624,23 +663,6 @@ CAN_FD2             OWNER
+ CAN_FD3             OWNER
+ CAN_FD4             OWNER
+ CAN_FD5             OWNER
+-DC                  OWNER, test
+-DC0                 OWNER
+-DC1                 OWNER
+-DC_2DBLIT           OWNER
+-DC_BLITINT          OWNER
+-DC_CMDSEQ           OWNER
+-DC_DISPENG          OWNER
+-DC_DISPENG_INT      OWNER
+-DC_FL0              OWNER
+-DC_FL1              OWNER
+-DC_INT_CTL          OWNER
+-DC_PIXENGINE        OWNER
+-DC_XPC              OWNER
+-DC_YUV0             OWNER
+-DC_YUV1             OWNER
+-DC_YUV2             OWNER
+-DC_YUV3             OWNER
+ DDR_PM              ACCESS
+ EDMA1_MP            OWNER
+ EDMA1_CH0           OWNER
+@@ -772,8 +794,6 @@ ISI8                OWNER
+ ISP_CPU             OWNER
+ ISP_MGR             OWNER, test
+ JPEG_DEC            OWNER
+-LPI2C2              OWNER
+-LPI2C3              OWNER
+ LPI2C4              OWNER
+ LPI2C5              OWNER
+ LPI2C6              OWNER
+@@ -801,11 +821,8 @@ LPUART5             OWNER
+ LPUART6             OWNER
+ LPUART7             OWNER
+ LPUART8             OWNER, test
+-LVDS                OWNER
+ MIPI_CSI0           OWNER
+ MIPI_CSI1           OWNER
+-MIPI_DSI            OWNER
+-MIPI_PHY            OWNER
+ MJPEG_DEC1          OWNER
+ MJPEG_DEC2          OWNER
+ MJPEG_DEC3          OWNER
+@@ -889,7 +906,6 @@ V2X_DEBUG           OWNER
+ V2X_HSM1            OWNER
+ V2X_HSM2            OWNER
+ V2X_SHE0            OWNER
+-VIDEO_PLL1          OWNER
+ VPU                 OWNER, test
+ VPU1                OWNER
+ VPU2                OWNER
+@@ -956,7 +972,6 @@ PIN_GPIO_IO15        ACCESS
+ PIN_GPIO_IO16        OWNER
+ PIN_GPIO_IO17        OWNER
+ PIN_GPIO_IO18        OWNER
+-PIN_GPIO_IO19        OWNER
+ PIN_GPIO_IO20        OWNER
+ PIN_GPIO_IO21        OWNER
+ PIN_GPIO_IO22        OWNER
+@@ -965,8 +980,6 @@ PIN_GPIO_IO24        OWNER
+ PIN_GPIO_IO25        OWNER
+ PIN_GPIO_IO26        OWNER
+ PIN_GPIO_IO27        OWNER
+-PIN_GPIO_IO28        OWNER
+-PIN_GPIO_IO29        OWNER
+ PIN_GPIO_IO30        OWNER
+ PIN_GPIO_IO31        OWNER
+ PIN_GPIO_IO32        OWNER
+@@ -975,8 +988,6 @@ PIN_GPIO_IO34        OWNER
+ PIN_GPIO_IO35        OWNER
+ PIN_GPIO_IO36        OWNER
+ PIN_GPIO_IO37        OWNER
+-PIN_I2C2_SCL         OWNER
+-PIN_I2C2_SDA         OWNER
+ PIN_PDM_BIT_STREAM0  OWNER
+ PIN_PDM_BIT_STREAM1  ACCESS
+ PIN_PDM_CLK          OWNER
+@@ -1020,7 +1031,6 @@ PIN_XSPI1_DATA2      OWNER
+ PIN_XSPI1_DATA3      OWNER
+ PIN_XSPI1_DATA4      OWNER
+ PIN_XSPI1_DATA5      OWNER
+-PIN_XSPI1_DATA6      OWNER
+ PIN_XSPI1_DATA7      OWNER
+ PIN_XSPI1_DQS        OWNER
+ PIN_XSPI1_SCLK       OWNER
+@@ -1033,7 +1043,9 @@ FLEXSPI1_MEM        EXEC, begin=0x000000000, end=0x0FFFFFFFF
+ OCRAM_C             EXEC, begin=0x001000000, end=0x001017FFF
+ OCRAM               EXEC, begin=0x0204C0000, size=96K
+ GPU                 DATA, begin=0x04D900000, end=0x04DD7FFFF
+-DDR                 DATA, begin=0x080000000, end=0x087FFFFFF
++# 0x80000000-0x83FFFFFF is the M7 image only (the display LM); the
++# window after it is shared with the M7 (the A55's frames, the link)
++DDR                 DATA, begin=0x084000000, end=0x087FFFFFF
+ DDR                 EXEC, begin=0x088000000, end=0x089FFFFFF, clr=8
+ DDR                 EXEC, begin=0x08E000000, end=0x87FFFFFFF
+ M7MIX               DATA, begin=0x020380000, end=0x02047FFFF

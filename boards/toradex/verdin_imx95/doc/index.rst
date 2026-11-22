@@ -51,4 +51,9 @@ Building
    west build -p always -b verdin_imx95/mimx9596/m7/ddr -d build/fw_imx95 \
        $MCUI_ROOT/platform/fw -- -DZEPHYR_EXTRA_MODULES="$YAKOGL_DIR/driver"
 
+The boot image for the eMMC (NXP's ELE firmware, Toradex's OEI, Toradex's
+System Manager with the display given to the M7, and this image at
+0x80000000) is built by ``boot-imx95/fetch.sh`` and ``boot-imx95/build.sh``
+(``docs/imx95-m7-display.md``).
+
 Nothing has run on a board yet.

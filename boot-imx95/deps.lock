@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# What boot-imx95/fetch.sh fetches, pinned. Sourced by fetch.sh and build.sh.
+#
+# The revisions are those of Toradex's BSP 7 for the Verdin iMX95
+# (meta-toradex-nxp scarthgap-7.x.y at b0b9f0fd9d3e, over meta-freescale
+# scarthgap): the boot chain Torizon OS 7 ships, so only this repository's
+# changes differ from it.
+
+# Toradex's System Manager (imx-sm-toradex_1.0.0.bb), with
+# boot-imx95/patches/imx-sm-toradex/*.patch applied (the display to the M7).
+SM_URL=https://git.toradex.com/imx-sm-toradex.git
+SM_COMMIT=cc7a8d2d5c925dce3f1369e70d0d5dd63bb2449e
+SM_CONFIG=verdin-imx95
+
+# Toradex's OEI (imx-oei-toradex_1.0.0.bb): the Verdin iMX95's LPDDR4X
+# training (OEI_BOARD toradex-verdin-imx95, OEI_CONFIGS ddr).
+OEI_URL=https://git.toradex.com/imx-oei-toradex.git
+OEI_COMMIT=4d42e35067b795ab88c115aec48b75273dfa1526
+OEI_BOARD=toradex-verdin-imx95
+
+# NXP's imx-mkimage (meta-freescale imx-mkimage_git.inc, lf-6.6.52_2.2.1).
+MKIMAGE_URL=https://github.com/nxp-imx/imx-mkimage.git
+MKIMAGE_COMMIT=81fca6434be0610f3f9216a762aadc4dc3e8d8db
+
+# NXP's firmware (meta-freescale firmware-imx_8.26.1.bb and
+# firmware-ele-imx_2.0.5.bb). Both are NXP's self-extracting archives under
+# NXP's EULA: fetch.sh unpacks them only with --accept-nxp-eula.
+NXP_MIRROR=https://www.nxp.com/lgfiles/NMG/MAD/YOCTO
+FW_IMX=firmware-imx-8.26.1-410be01
+FW_IMX_SHA256=0c2e2136c1efa544409017f14f07a1412cf8c1702075ed0e4060e903b91fe313
+FW_ELE=firmware-ele-imx-2.0.5-29313e0
+FW_ELE_SHA256=3af1a5e1336ae3379cf573ccdf34fd8adec99005c4abb70ea0f14af3ac5fb1ae
+# the module's DRAM and silicon (verdin-imx95.conf: DDR_TYPE, LPDDR_FW_VERSION;
+# imx-base.inc: IMX_SOC_REV B0)
+LPDDR_TYPE=lpddr4x
+LPDDR_FW_VERSION=_v202409
+SOC_REV=B0
+
+# Arm GNU Toolchain for the SM and the OEI (their makefiles expect 15.2.rel1;
+# the Zephyr SDK's arm-zephyr-eabi lacks newlib's caddr_t).
+ARM_TC=arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi
+ARM_TC_URL=https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/$ARM_TC.tar.xz
+ARM_TC_SHA256=597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16
+ARM_TC_VERSION=15.2.rel1

@@ -72,28 +72,74 @@ GPIO、I2C、I/O エキスパンダー、DPU（クロック）、DSI ホスト�
 
 ## System Manager の設定
 
-Toradex の SM の設定（`imx-sm-toradex` の `configs/verdin-imx95.cfg`）では、表示コントローラー、LPI2C3、TPM6 は A55 の論理マシンのものである（`docs/imx95-pre-study.md`）。
-このイメージを動かすには、次のものを M7 の論理マシンに移す必要がある。
+Toradex の SM の設定（`imx-sm-toradex` の `configs/verdin-imx95.cfg`）では、表示コントローラー、LPI2C3、TPM6 は A55 の論理マシン（LM2）のものである（`docs/imx95-pre-study.md`）。
+`boot-imx95/patches/imx-sm-toradex/` のパッチは、表示に要るものを M7 の論理マシン（LM1）に移す。
 
-- DISPLAY と CAMERA の電源ドメインと、そのクロック
-- DPU、DSI ホスト、表示の CSR、irqsteer
-- LPI2C2（I/O エキスパンダー）と LPI2C3（ブリッジとタッチ）
-- GPIO2 のピン 19 と GPIO5 のピン 6、それぞれのパッド
-- DDR の 0x80000000 から 64 MiB
+| 移すもの | SM の資源 | 一緒に付いてくるもの |
+| --- | --- | --- |
+| 表示コントローラー | `DC`、`DC0`、`DC1`、`DC_*` のすべて | DISPLAY と CAMERA の電源ドメイン、`PERF_DISP`。`DC` の範囲には irqsteer（0x4B0B0000）と DSI の master CSR（0x4AD10000）も入る |
+| 表示の CSR | `BLK_CTRL_DISPLAYMIX` | ピクセルリンクの設定（0x4B010000） |
+| DSI | `MIPI_DSI`、`MIPI_PHY` | MIPI PHY の 4 つのクロック |
+| LVDS | `LVDS` | A55 を表示のミックスから外すため |
+| クロック | `VIDEO_PLL1` の資源、`CLOCK_DISP1PIX` の API | ビデオ PLL とその VCO、ピクセルクロック |
+| I2C | `LPI2C2`、`LPI2C3` | それぞれのクロック、LPI2C3 の daisy |
+| パッド | `GPIO_IO19`（バックライト）、`XSPI1_DATA6`（リセット）、`GPIO_IO28`/`IO29`（LPI2C3）、`I2C2_SCL`/`SDA` | |
+| GPIO | `GPIO2`、`GPIO5` は `ACCESS` | A55 が持ったまま、M7 からも触れる |
+
+資源の範囲（どの資源にどのアドレスと電源ドメインとクロックが付くか）は、SM の `devices/MIMX95/configtool/` の定義で確かめた。
+電源ドメインの要求は、SM が論理マシンをまたいで最大値をとる（SM の `sm/doc/imp.md`）。A55 がカメラの資源で CAMERA を切ろうとしても、M7 が入れていれば入ったままである。
+
+DDR は次のように分けた。
+
+- M7 は、Toradex の設定のまま 0x80000000〜0x89FFFFFF を使える。
+- A55 の非セキュア側からは、0x80000000〜0x83FFFFFF（M7 のイメージ、64 MiB）に届かなくした。Toradex の設定では 0x80000000〜0x87FFFFFF に届いていた。
+- 0x84000000〜0x87FFFFFF は、A55 と M7 の両方から届く。A55 の絵とリンクの共有メモリをここに置く予定である。DPU のフェッチ部は M7 の論理マシンのドメイン ID で読むので、A55 の絵はこの範囲にないと読めない。
+- yakogl の A55 のイメージは 0xD0000000 からで、どちらにも重ならない。
+
+GPIO2 と GPIO5 は、M7 と A55 が同じレジスターを触る。
+ピンの出力は set と clear のレジスターで書くので、互いに消し合わない。
+ただし、方向のレジスターは読み書きで変えるので、両方が同時に初期化すると片方の変更が消えうる。
 
 LPI2C2 のエキスパンダーには、表示以外の線（USB の enable、Ethernet PHY のリセット）もある。
 devicetree では `no-auto-reset` にして、起動時の状態を変えないようにした。
-このパッチと、ブートイメージを組む手順は、まだ書いていない。
+このバスは M7 のものになるので、A55 からはこれらの線を動かせない。
+
+A55 には、M7 の電源と CPU と論理マシンを操作する API（`PD_M7`、`CPU_M7P`、`LMM_1`）が Toradex の設定のまま残っている。
+A55 が M7 を止められるので、安全層を A55 の障害から切り離すには、これも外す必要がある。
+このパッチではまだ外していない。
+
+## 起動イメージ
+
+`boot-imx95/fetch.sh` と `boot-imx95/build.sh` が、eMMC のブートパーティションに書くイメージ（imx-mkimage の `flash.bin`）を組む。
+リビジョンは、Toradex の BSP 7（Torizon OS 7）が Verdin iMX95 に使っているものに合わせた（`boot-imx95/deps.lock`）。
+
+| 部分 | 出どころ |
+| --- | --- |
+| ELE のファームウェア | NXP の firmware-ele-imx 2.0.5（`mx95b0-ahab-container.img`）。NXP の EULA。 |
+| OEI と DRAM のトレーニング | Toradex の imx-oei（`toradex-verdin-imx95`、`ddr`）。NXP の firmware-imx 8.26.1 の LPDDR4X のファームウェア（EULA） |
+| SM | Toradex の imx-sm に上のパッチを当てたもの |
+| M7 | `platform/fw` を `verdin_imx95/mimx9596/m7/ddr` でビルドしたもの。0x80000000 に読み込み、そこから始める |
+
+NXP のファームウェアは、`fetch.sh --accept-nxp-eula` で展開する。
+SM と OEI は、それぞれの makefile が求める Arm GNU Toolchain 15.2.rel1 でビルドする。
+
+2026-11-22 時点では、imx-mkimage の `flash_m7_ddr` で組む。
+このイメージで起動するのは SM と M7 だけで、A55 は起動しない（A55 の論理マシンにイメージがないことを、SM は `skip=1` で許している）。
+A55 の側（SPL と TF-A と、そのあとに起動するもの。`flash_all_ddr`）は、まだ入れていない。
+
+ホストでは、`fetch.sh` と `build.sh` が通り、警告なしで SM と OEI がビルドできることを確かめた。
+2 回のビルドで、`flash.bin` は SM に埋め込まれたビルドの日時（19 バイト）だけが違った。
 
 ## 実機で確かめること
 
 上から順に確かめる。
 前の項目が通らなければ、次には進まない。
 
-1. **SCMI の拒否がないこと**：DPU ドライバーのクロック設定が失敗すると、`video PLL or pixel clock refused` が出る。
-2. **I2C が動くこと**：パネルドライバーの `bridge id:` の行が出るか。LPI2C2 と LPI2C3 のクロックは、ドライバーが自分では入れない（Zephyr の LPI2C ドライバーはレートを読むだけ）。出なければ、SCMI でクロックが入っているかを確かめる。
-3. **DSI の PLL のロック**：Zephyr の DSI ドライバーは、ロックしなければ `DSI PHY init failed` を出す。yakogl のノートは、D-PHY の値が hal と Linux で違う点を U13〜U16 として挙げている。Zephyr の DSI ドライバーは hal の値を使う。
-4. **ブリッジの PLL のロック**：`SN65DSI83 up:` の行。
-5. **安全層が出ること**：`plat dss` の `vsyncs` が増え、`safety: flips` が増えること。安全層は、A55 の絵が来なければ期限（`MCUI_FW_FIRST_PICTURE_DEADLINE_MS`）のあとで不透明になり、バックライトが点く。
-6. **同期の極性**：DSI ホストは同期信号を負極性として受ける（Zephyr のドライバーで固定）。DPU にもそう出させている（`display-timings` の `hsync-active = <0>`、`vsync-active = <0>`）。絵がずれたり流れたりすれば、ここを疑う。
-7. **プレーンの切り替えのシャドウ**：LayerBlend の enable がシャドウレジスターかどうかは確かめていない。アプリ面の切り替えで 1 フレームだけ乱れが出るなら、ここである。
+1. **SM が M7 を起動すること**：SM のコンソール（LPUART2、M7 と共用）に SM の起動の行が出たあと、Zephyr の起動の行が出るか。出なければ、SM のモニターで論理マシンの状態を見る（ELE、OEI の DRAM のトレーニング、SM の設定の順に疑う）。
+2. **SCMI の拒否がないこと**：DPU ドライバーのクロック設定が失敗すると、`video PLL or pixel clock refused` が出る。
+3. **I2C が動くこと**：パネルドライバーの `bridge id:` の行が出るか。LPI2C2 と LPI2C3 のクロックは、ドライバーが自分では入れない（Zephyr の LPI2C ドライバーはレートを読むだけ）。出なければ、SCMI でクロックが入っているかを確かめる。
+4. **DSI の PLL のロック**：Zephyr の DSI ドライバーは、ロックしなければ `DSI PHY init failed` を出す。yakogl のノートは、D-PHY の値が hal と Linux で違う点を U13〜U16 として挙げている。Zephyr の DSI ドライバーは hal の値を使う。
+5. **ブリッジの PLL のロック**：`SN65DSI83 up:` の行。
+6. **安全層が出ること**：`plat dss` の `vsyncs` が増え、`safety: flips` が増えること。安全層は、A55 の絵が来なければ期限（`MCUI_FW_FIRST_PICTURE_DEADLINE_MS`）のあとで不透明になり、バックライトが点く。
+7. **同期の極性**：DSI ホストは同期信号を負極性として受ける（Zephyr のドライバーで固定）。DPU にもそう出させている（`display-timings` の `hsync-active = <0>`、`vsync-active = <0>`）。絵がずれたり流れたりすれば、ここを疑う。
+8. **プレーンの切り替えのシャドウ**：LayerBlend の enable がシャドウレジスターかどうかは確かめていない。アプリ面の切り替えで 1 フレームだけ乱れが出るなら、ここである。
