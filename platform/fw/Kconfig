@@ -4,12 +4,23 @@ menu "Platform Firmware (MCU R5F)"
 
 choice MCUI_FW_LINK
 	prompt "Link to the A53 Supervisor"
+	default MCUI_FW_LINK_MBOX if DT_HAS_MCUI_LINK_MBOX_ENABLED
 	default MCUI_FW_LINK_IPM if IPM
 	default MCUI_FW_LINK_NONE
 
 config MCUI_FW_LINK_IPM
 	bool "Mailbox doorbell + shared-memory rings"
 	depends on IPM
+
+config MCUI_FW_LINK_MBOX
+	bool "Mailbox doorbell in signalling mode + shared-memory rings"
+	depends on MBOX && DT_HAS_MCUI_LINK_MBOX_ENABLED
+	help
+	  The same rings as MCUI_FW_LINK_IPM; the doorbell is the mcui,link-mbox
+	  node's mailbox, sent without data. Zephyr's IPM over a mailbox
+	  (zephyr,mbox-ipm) sends a data word instead, which on the i.MX MU
+	  waits until the other core has read the previous one: a stopped
+	  A55 would stop this core's sender.
 
 config MCUI_FW_LINK_NONE
 	bool "No link (stand-alone / QEMU)"

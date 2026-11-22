@@ -16,6 +16,7 @@
 | 表示コントローラー | `drivers/display/display_imx95_dpu.c`、`include/mcui/imx95_dpu.h` | DPU の display engine 0。2 枚のプレーンと、コミットとラッチの数え方は AM62P の DSS ドライバーと同じ |
 | DSI ホスト | Zephyr の `nxp,mipi-dsi-dwc`（`dsi_nxp_dwc.c`） | そのまま使う |
 | ブリッジとパネル | `drivers/display/panel_sn65dsi83_lvds.c` | AM62P と同じドライバー。ピンとモードだけが違う |
+| A55 とのリンク | `platform/fw/src/link_ipm.c`（`MCUI_FW_LINK_MBOX`）、`dts/bindings/mailbox/mcui,link-mbox.yaml` | 共有メモリのリングは AM62P と同じ。ドアベルは MU7 |
 | ファームウェアの窓口 | `platform/fw/src/display_port_imx95.c` | `display_port.h` の i.MX 95 版。合成エンジンのバックエンドは AM62P と共通の `ce_twoplane.c` |
 
 `platform/fw` は、選んだ表示（`zephyr,display`）の大きさから安全層のレイアウトを選ぶ。
@@ -69,6 +70,29 @@ DPU ドライバーは、そのあと（POST_KERNEL）でこのパネル向け�
 
 初期化の順序は、ビルドの `initlevels` で確かめた。
 GPIO、I2C、I/O エキスパンダー、DPU（クロック）、DSI ホスト、パネル（DSI の attach とブリッジ）の順である。
+
+## A55 とのリンク
+
+メッセージの形と共有メモリのリングは、AM62P と同じ `include/mcui/shm_link.h` である。
+違うのは、置き場所とドアベルだけである。
+
+| | AM62P（R5F） | i.MX 95（M7） |
+| --- | --- | --- |
+| 共有メモリ | 0x9C600000 から 2 MiB | 0x84000000 から 2 MiB（SM の設定で A55 と共有する窓の頭） |
+| キャッシュ | R5F の MPU で非キャッシュ | M7 の MPU で非キャッシュ（devicetree の `zephyr,memory-attr`） |
+| ドアベル | TI のメールボックス（IPM、`MCUI_FW_LINK_IPM`） | MU7 の汎用割り込み 0、データなし（`mcui,link-mbox`、`MCUI_FW_LINK_MBOX`） |
+
+M7 は MU7 の B 側（0x42440000、M7 の割り込み 207）を使い、A55 は A 側（0x42430000）を使う。
+A55 の A 側の割り込みは GIC の SPI 234 である（NXP の Linux の `imx95.dtsi`）。
+M7 の割り込み番号は、irqsteer の分だけ GIC の番号とずれている箇所があるので、M7 のヘッダーからは求められない。
+
+ドアベルを Zephyr の IPM（`zephyr,mbox-ipm`）で鳴らさないのは、それが MU にデータの語として送るからである。
+MU の送信は、相手が前の語を読むまで待つ。
+A55 が止まると、M7 の 2 回目の送信が戻らなくなり、安全層の側まで止まってしまう。
+データのない汎用割り込みなら、前の合図が残っていても待たない。リングはどちらにしても共有メモリにあるので、合図は 1 つ残っていれば足りる。
+
+A55 の側（Supervisor の `link_ipm.c` を、verdin_imx95 の A55 で MU7 の A 側と 0x84000000 につなぐこと）は、まだ書いていない。
+A55 の絵も、DPU が読めるように、0x84000000〜0x87FFFFFF に置く必要がある。
 
 ## System Manager の設定
 

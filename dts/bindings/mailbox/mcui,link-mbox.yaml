@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  The platform link's doorbell as a mailbox in signalling mode: a send
+  carries no data, so it never waits for the other core to read anything
+  (MCUI_FW_LINK_MBOX). The messages are in the shared memory of the chosen
+  zephyr,ipc_shm.
+
+compatible: "mcui,link-mbox"
+
+include: base.yaml
+
+properties:
+  mboxes:
+    required: true
+    description: the doorbell to the other core ("tx") and from it ("rx")
+
+  mbox-names:
+    required: true
+    description: must be "tx" and "rx"

@@ -32,6 +32,7 @@
 #include <zephyr/dt-bindings/display/panel.h>
 #include <zephyr/dt-bindings/gpio/gpio.h>
 #include <zephyr/dt-bindings/i2c/i2c.h>
+#include <zephyr/dt-bindings/memory-attr/memory-attr-arm.h>
 
 / {
 	model = "Toradex Verdin iMX95 Cortex-M7 (DDR, display)";
@@ -43,6 +44,7 @@
 		/delete-property/ zephyr,flash;
 		zephyr,display = &dpu;
 		zephyr,touch = &touch;
+		zephyr,ipc_shm = &link_shm;
 	};
 
 	/* The start of the window NXP's System Manager configuration gives the
@@ -52,6 +54,30 @@
 		device_type = "memory";
 		reg = <0x80000000 DT_SIZE_M(64)>;
 	};
+
+	/* The platform link's rings (include/mcui/shm_link.h), at the start of
+	 * the window the System Manager's configuration shares with the A55
+	 * (0x84000000-0x87FFFFFF, boot-imx95/patches/imx-sm-toradex). Not
+	 * cached here, as on the AM62P's R5F. */
+	link_shm: memory@84000000 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x84000000 DT_SIZE_M(2)>;
+		zephyr,memory-region = "LINK_SHM";
+		zephyr,memory-attr = <( DT_MEM_ARM(ATTR_MPU_RAM_NOCACHE) )>;
+	};
+
+	/* The doorbell to and from the A55: MU7 (this core has its B side,
+	 * the A55 its A side at 0x42430000), general-purpose interrupt 0 in
+	 * both directions, without data. */
+	link_mbox {
+		compatible = "mcui,link-mbox";
+		mboxes = <&mu7 0>, <&mu7 0>;
+		mbox-names = "tx", "rx";
+	};
+};
+
+&mu7 {
+	status = "okay";
 };
 
 &dpu {

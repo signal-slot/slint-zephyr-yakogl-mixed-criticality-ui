@@ -39,9 +39,12 @@ Hardware used
   ``nxp,mipi-dsi-dwc``), the SN65DSI83 on LPI2C3, its enable on line 3 of the
   module's PCAL6416A on LPI2C2, the backlight on GPIO2_IO19 (PWM_3_DSI, held
   high), the display reset on GPIO5_IO06 (DSI_RESET_CON#).
+* Link to the A55 (``ddr``): the rings of ``include/mcui/shm_link.h`` in
+  shared memory at 0x84000000 (2 MiB, not cached here), the doorbell on MU7
+  (this core has its B side) without data (``MCUI_FW_LINK_MBOX``).
 
-Not yet: the link to the A55, the demo inputs (``docs/imx95-pre-study.md``,
-``docs/imx95-m7-display.md``).
+Not yet: the A55's side of the link, the demo inputs
+(``docs/imx95-pre-study.md``, ``docs/imx95-m7-display.md``).
 
 Building
 ********

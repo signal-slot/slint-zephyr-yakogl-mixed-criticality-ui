@@ -1,16 +1,29 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* mailbox doorbell + shared-memory rings to the A53 */
+/* mailbox doorbell + shared-memory rings to the application core (the
+ * AM62P's A53, the i.MX 95's A55). The doorbell is the chosen zephyr,ipc IPM
+ * device (MCUI_FW_LINK_IPM) or the mcui,link-mbox node's mailbox in
+ * signalling mode (MCUI_FW_LINK_MBOX). */
 #include "fw.h"
 #include <string.h>
 #include <mcui/shm_link.h>
-#include <zephyr/drivers/ipm.h>
 #include <zephyr/logging/log.h>
+#if defined(CONFIG_MCUI_FW_LINK_MBOX)
+#include <zephyr/drivers/mbox.h>
+#else
+#include <zephyr/drivers/ipm.h>
+#endif
 
 LOG_MODULE_REGISTER(fw_link, CONFIG_MCUI_FW_LOG_LEVEL);
 
 #define SHM_BASE DT_REG_ADDR(DT_CHOSEN(zephyr_ipc_shm))
 
+#if defined(CONFIG_MCUI_FW_LINK_MBOX)
+#define LINK_MBOX_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(mcui_link_mbox)
+static const struct mbox_dt_spec bell_tx = MBOX_DT_SPEC_GET(LINK_MBOX_NODE, tx);
+static const struct mbox_dt_spec bell_rx = MBOX_DT_SPEC_GET(LINK_MBOX_NODE, rx);
+#else
 static const struct device *ipm = DEVICE_DT_GET(DT_CHOSEN(zephyr_ipc));
+#endif
 static struct shm_ring *tx_ring = (struct shm_ring *)(SHM_BASE + SHM_R5F_TO_A53_OFFSET);
 static struct shm_ring *rx_ring = (struct shm_ring *)(SHM_BASE + SHM_A53_TO_R5F_OFFSET);
 static struct k_sem doorbell;
@@ -25,30 +38,68 @@ static void link_push(uint16_t type, const void *payload, size_t len)
 
 	k_spin_unlock(&tx_lock, key);
 	if (pushed) {
+#if defined(CONFIG_MCUI_FW_LINK_MBOX)
+		/* no data: a doorbell still pending is as good as a new one */
+		(void)mbox_send_dt(&bell_tx, NULL);
+#else
 		(void)ipm_send(ipm, 0, 0, NULL, 0);
+#endif
 	}
 }
 
+static void doorbell_rang(void)
+{
+	lstats.doorbells++;
+	k_sem_give(&doorbell);
+}
+
+#if defined(CONFIG_MCUI_FW_LINK_MBOX)
+static void mbox_cb(const struct device *dev, mbox_channel_id_t channel, void *user_data,
+		    struct mbox_msg *data)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(channel);
+	ARG_UNUSED(user_data);
+	ARG_UNUSED(data);
+	doorbell_rang();
+}
+#else
 static void ipm_cb(const struct device *dev, void *user_data, uint32_t id, volatile void *data)
 {
 	ARG_UNUSED(dev);
 	ARG_UNUSED(user_data);
 	ARG_UNUSED(id);
 	ARG_UNUSED(data);
-	lstats.doorbells++;
-	k_sem_give(&doorbell);
+	doorbell_rang();
 }
+#endif
 
 int fw_link_init(void)
 {
 	k_sem_init(&doorbell, 0, 1);
 	shm_ring_init(tx_ring);
+#if defined(CONFIG_MCUI_FW_LINK_MBOX)
+	if (!device_is_ready(bell_rx.dev) || !device_is_ready(bell_tx.dev)) {
+		LOG_ERR("link mailbox not ready");
+		return -ENODEV;
+	}
+	int ret = mbox_register_callback_dt(&bell_rx, mbox_cb, NULL);
+
+	if (ret == 0) {
+		ret = mbox_set_enabled_dt(&bell_rx, true);
+	}
+	if (ret != 0) {
+		LOG_ERR("link mailbox: %d", ret);
+		return ret;
+	}
+#else
 	if (!device_is_ready(ipm)) {
 		LOG_ERR("IPM not ready");
 		return -ENODEV;
 	}
 	ipm_register_callback(ipm, ipm_cb, NULL);
 	ipm_set_enabled(ipm, 1);
+#endif
 	LOG_INF("link: shared memory at 0x%lx", (unsigned long)SHM_BASE);
 	return 0;
 }
