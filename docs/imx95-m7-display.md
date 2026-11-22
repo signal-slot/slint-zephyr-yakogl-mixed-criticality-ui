@@ -154,20 +154,49 @@ A55 のセキュア側には、システム全体の操作（`SYS`）が残っ�
 | OEI と DRAM のトレーニング | Toradex の imx-oei（`toradex-verdin-imx95`、`ddr`）。NXP の firmware-imx 8.26.1 の LPDDR4X のファームウェア（EULA） |
 | SM | Toradex の imx-sm に上のパッチを当てたもの |
 | M7 | `platform/fw` を `verdin_imx95/mimx9596/m7/ddr` でビルドしたもの。0x80000000 に読み込み、そこから始める |
-| A55 の起動チェーン | U-Boot の SPL、NXP の TF-A（Toradex のパッチ 1 つ）、Toradex の U-Boot。TF-A は 0x8A200000、U-Boot は 0x90200000 で、どちらも M7 のイメージ（0x80000000〜0x83FFFFFF）に重ならない |
+| A55 | 下の 3 つの経路のどれか |
 
 NXP のファームウェアは、`fetch.sh --accept-nxp-eula` で展開する。
 SM と OEI は、それぞれの makefile が求める Arm GNU Toolchain 15.2.rel1 でビルドする。
 TF-A と U-Boot は、Zephyr SDK の aarch64-zephyr-elf でビルドする。
 
-`build.sh` は imx-mkimage の `flash_all_ddr` で組む。
-SM が M7 と A55 を起動し、A55 では SPL、TF-A、U-Boot の順に進む。
-U-Boot は Toradex のもので、環境も Toradex のままである。
-U-Boot から Supervisor を起動する設定は、まだ入れていない。
-このイメージで Torizon の Linux を起動しても、Linux は表示、LPI2C2、LPI2C3 を使えない（SM の設定で M7 のものにしたため）。LPI2C2 のエキスパンダーにある USB の enable と Ethernet の PHY のリセットも、Linux からは動かせない。
-`--m7-only` を付けると `flash_m7_ddr` で組み、SM と M7 だけが起動する（A55 の論理マシンにイメージがないことを、SM は `skip=1` で許している）。
+A55 の側は、`build.sh` の引数で 3 つから選ぶ。
 
-ホストでは、空の作業ディレクトリから `fetch.sh` と `build.sh` が通り、SM、OEI、TF-A、U-Boot がビルドできることを確かめた（2026-11-22）。
+| 引数 | A55 で起動するもの | 中身 |
+| --- | --- | --- |
+| `--a55-bin <Supervisor>` | TF-A、Supervisor | Supervisor が最も早く起動する経路。TF-A と Supervisor を、ブート ROM が読む最初のコンテナーに入れる（`boot-imx95/mkimage-mcui.mak` の `flash_mcui_direct`）。SPL も U-Boot も通らない |
+| `--uboot` | SPL、TF-A、Toradex の U-Boot | imx-mkimage の `flash_all_ddr`。U-Boot の既定の起動コマンドで Supervisor を起動する。U-Boot が残るので、Torizon も起動できる |
+| `--m7-only` | なし | imx-mkimage の `flash_m7_ddr`。SM と M7 だけが起動する（A55 の論理マシンにイメージがないことを、SM は `skip=1` で許している） |
+
+### 最も早い経路（`--a55-bin`）
+
+SM は、ブート ROM が読んだイメージの一覧から、CPU ごとに最初の実行イメージを見つけて、そこから起動する（SM の `DEV_SM_RomBootCpuGet`）。
+そこで、最初のコンテナーに、TF-A を A55 の実行イメージ（0x8A200000）として入れ、Supervisor を読み込むだけのイメージ（imx-mkimage の `-data`、0xD0000000）として入れた。
+SM は A55 を TF-A から起動し、TF-A は BL33 として Supervisor に入る。
+OEI が DRAM を初期化したあとなので、ブート ROM は DRAM に直接読み込める。
+
+TF-A は、BL33 の入り口を 0x90200000（U-Boot）に固定している（`plat/imx/imx95/include/platform_def.h` の `PLAT_NS_IMAGE_OFFSET`）。
+`boot-imx95/patches/imx-atf` のパッチで、これをビルドの引数で変えられるようにした。
+この経路では `PLAT_NS_IMAGE_OFFSET=0xD0000000` でビルドする。
+副コアの入り口の検査（入り口がこの値以上であること）も同じ値に従い、Supervisor の副コアは 0xD0000000 より上にあるので通る。
+
+実機で確かめていないこと：
+
+- SPL がしていて、TF-A と Supervisor が当てにしていることがないか。A55 のクロックは、SM が A55 を起動するときに設定する（SM の設定の `PERF_A55 start=3|3`）。
+- ブート ROM が eMMC から読む速さ。Supervisor が大きいと、SPL の eMMC ドライバーで読むより遅い可能性がある。時間は測っていない。
+- TF-A から入ったときの Supervisor の状態。TF-A は MMU とキャッシュを切った EL2 で入る。U-Boot の `go`（キャッシュを切ってから飛ぶ）と同じ状態のはずである。
+
+### U-Boot を通す経路（`--uboot`）
+
+U-Boot は Toradex のもので、変えたのは既定の起動コマンドだけである（`boot-imx95/u-boot-supervisor.config`）。
+eMMC の最初のパーティションに `/mcui/supervisor.bin` があれば 0xD0000000 に読んで `go` し、なければ Toradex の `bootflow scan -b`（Torizon）に進む。
+U-Boot の環境は、eMMC のブートパーティション 1 の終わりに保存される。
+環境がすでに保存されているモジュールでは、保存された `bootcmd` が既定より優先される。
+その場合は、U-Boot のプロンプトで `env default bootcmd; saveenv` とすれば既定の値になる。これは実機で確かめる。
+
+`--uboot` の経路で Torizon の Linux を起動しても、Linux は表示、LPI2C2、LPI2C3 を使えない（SM の設定で M7 のものにしたため）。LPI2C2 のエキスパンダーにある USB の enable と Ethernet の PHY のリセットも、Linux からは動かせない。
+
+ホストでは、空の作業ディレクトリから `fetch.sh` が通り、`build.sh` が 3 つの経路のどれでもイメージを組めることを確かめた（2026-11-22）。Supervisor は yakogl #9043 の問題でまだリンクできないので、最も早い経路は 4 MiB の代わりのファイルで組んだ。
 SM の構成ツールの警告 2 つ（`CLK_LPUART2`）は、Toradex の設定のものである。U-Boot のログの警告は、ホストのコンパイラーでビルドする U-Boot のツールのものと、リンカーが `-z norelro` を無視するというものである。
 `--m7-only` の 2 回のビルドでは、`flash.bin` は SM に埋め込まれたビルドの日時（19 バイト）だけが違った。
 

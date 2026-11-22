@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tasuku Suzuki <tasuku.suzuki@signal-slot.co.jp>
+Date: Sun, 22 Nov 2026 11:15:12 +0900
+Subject: [PATCH] imx95: BL33's entry from the build (PLAT_NS_IMAGE_OFFSET)
+
+The mixed-criticality UI starts its Supervisor (Zephyr, linked at
+0xD0000000) as BL33, without U-Boot: PLAT_NS_IMAGE_OFFSET=0xD0000000 on
+the make command line. Without it, BL33 is U-Boot at 0x90200000 as
+before. The PSCI check of a secondary core's entry (at or above the
+offset) follows the same value.
+---
+ plat/imx/imx95/include/platform_def.h | 6 ++++--
+ plat/imx/imx95/platform.mk            | 5 +++++
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/plat/imx/imx95/include/platform_def.h b/plat/imx/imx95/include/platform_def.h
+index d2eff00..30e6386 100644
+--- a/plat/imx/imx95/include/platform_def.h
++++ b/plat/imx/imx95/include/platform_def.h
+@@ -32,9 +32,11 @@
+ #define BL31_BASE			U(0x8A200000)
+ #define BL31_LIMIT			U(0x8A240000)
+ 
+-/* non-secure uboot base */
+-/* TODO */
++/* non-secure uboot base, unless the build names another BL33
++ * (PLAT_NS_IMAGE_OFFSET=<address>, platform.mk) */
++#ifndef PLAT_NS_IMAGE_OFFSET
+ #define PLAT_NS_IMAGE_OFFSET		U(0x90200000)
++#endif
+ #define BL32_FDT_OVERLAY_ADDR           (PLAT_NS_IMAGE_OFFSET + 0x3000000)
+ 
+ /* GICv4 base address */
+diff --git a/plat/imx/imx95/platform.mk b/plat/imx/imx95/platform.mk
+index 20a6f98..8b7b842 100644
+--- a/plat/imx/imx95/platform.mk
++++ b/plat/imx/imx95/platform.mk
+@@ -66,3 +66,8 @@ BL32_BASE               ?=      0x8C000000
+ BL32_SIZE               ?=      0x02000000
+ $(eval $(call add_define,BL32_BASE))
+ $(eval $(call add_define,BL32_SIZE))
++
++# BL33's entry, when it is not U-Boot at 0x90200000 (include/platform_def.h)
++ifdef PLAT_NS_IMAGE_OFFSET
++$(eval $(call add_define,PLAT_NS_IMAGE_OFFSET))
++endif

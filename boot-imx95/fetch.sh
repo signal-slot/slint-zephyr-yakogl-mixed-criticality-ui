@@ -7,8 +7,8 @@
 #   1. Toradex's System Manager, with boot-imx95/patches/imx-sm-toradex/*
 #      applied (the display to the M7's logical machine);
 #   2. Toradex's OEI (the module's DRAM training);
-#   3. NXP's imx-mkimage, NXP's TF-A with Toradex's patch and Toradex's
-#      U-Boot (the A55's chain);
+#   3. NXP's imx-mkimage, NXP's TF-A with Toradex's patch and
+#      boot-imx95/patches/imx-atf/*, and Toradex's U-Boot (the A55's side);
 #   4. NXP's ELE firmware and LPDDR4X training firmware, unpacked from NXP's
 #      archives, which are under NXP's EULA: pass --accept-nxp-eula to accept
 #      it (the archives' own --auto-accept); without it they are downloaded
@@ -78,14 +78,18 @@ echo "fetch: $UBOOT_URL"
 git_at "$SRC/u-boot-toradex" "$UBOOT_URL" "$UBOOT_COMMIT"
 echo "fetch: $TDX_LAYER_URL"
 git_at "$SRC/meta-toradex-nxp" "$TDX_LAYER_URL" "$TDX_LAYER_COMMIT"
+# TF-A: Toradex's patch, then this repository's (BL33's entry from the build)
 ATF=$SRC/imx-atf
-ATF_ID=$ATF_COMMIT+$(sha256sum "$SRC/meta-toradex-nxp/$TDX_ATF_PATCH" | cut -c1-16)
+ATF_PATCHES=("$SRC/meta-toradex-nxp/$TDX_ATF_PATCH" "$BI"/patches/imx-atf/*.patch)
+ATF_ID=$ATF_COMMIT+$(cat "${ATF_PATCHES[@]}" | sha256sum | cut -c1-16)
 if [ "$(cat "$ATF/.mcui-patched" 2>/dev/null)" != "$ATF_ID" ]; then
 	rm -rf "$ATF"
 	echo "fetch: $ATF_URL"
 	git_at "$ATF" "$ATF_URL" "$ATF_COMMIT"
-	echo "patch: $(basename "$TDX_ATF_PATCH")"
-	git -C "$ATF" apply "$SRC/meta-toradex-nxp/$TDX_ATF_PATCH"
+	for p in "${ATF_PATCHES[@]}"; do
+		echo "patch: $(basename "$p")"
+		git -C "$ATF" apply "$p"
+	done
 	echo "$ATF_ID" > "$ATF/.mcui-patched"
 fi
 

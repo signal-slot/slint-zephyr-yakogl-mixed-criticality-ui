@@ -19,10 +19,11 @@ OEI_URL=https://git.toradex.com/imx-oei-toradex.git
 OEI_COMMIT=4d42e35067b795ab88c115aec48b75273dfa1526
 OEI_BOARD=toradex-verdin-imx95
 
-# The A55's chain, as Toradex builds it: NXP's TF-A (meta-freescale
+# The A55's side, as Toradex builds it: NXP's TF-A (meta-freescale
 # imx-atf_2.10.bb) with Toradex's patch (meta-toradex-nxp
-# imx-atf_%.bbappend, SYS_PWR_FULL_CTRL=0), and Toradex's U-Boot
-# (u-boot-toradex_2024.04.bb, verdin-imx95_defconfig).
+# imx-atf_%.bbappend, SYS_PWR_FULL_CTRL=0) and boot-imx95/patches/imx-atf
+# (BL33's entry from the build, for the direct route), and Toradex's U-Boot
+# (u-boot-toradex_2024.04.bb, verdin-imx95_defconfig; the --uboot route).
 ATF_URL=https://github.com/nxp-imx/imx-atf.git
 ATF_COMMIT=7e374c5f57328949a2b141a567175b6a2939e964
 TDX_LAYER_URL=https://git.toradex.com/meta-toradex-nxp.git
