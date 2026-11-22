@@ -19,6 +19,19 @@ OEI_URL=https://git.toradex.com/imx-oei-toradex.git
 OEI_COMMIT=4d42e35067b795ab88c115aec48b75273dfa1526
 OEI_BOARD=toradex-verdin-imx95
 
+# The A55's chain, as Toradex builds it: NXP's TF-A (meta-freescale
+# imx-atf_2.10.bb) with Toradex's patch (meta-toradex-nxp
+# imx-atf_%.bbappend, SYS_PWR_FULL_CTRL=0), and Toradex's U-Boot
+# (u-boot-toradex_2024.04.bb, verdin-imx95_defconfig).
+ATF_URL=https://github.com/nxp-imx/imx-atf.git
+ATF_COMMIT=7e374c5f57328949a2b141a567175b6a2939e964
+TDX_LAYER_URL=https://git.toradex.com/meta-toradex-nxp.git
+TDX_LAYER_COMMIT=b0b9f0fd9d3e4854e3d764bcd2b383b337318f3a
+TDX_ATF_PATCH=recipes-bsp/imx-atf/files/0001-feat-imx9-add-full-system-power-control-option.patch
+UBOOT_URL=https://git.toradex.com/u-boot-toradex.git
+UBOOT_COMMIT=b7c747d8c084504a4096f9eeea9191e9acd6c5e2
+UBOOT_DEFCONFIG=verdin-imx95_defconfig
+
 # NXP's imx-mkimage (meta-freescale imx-mkimage_git.inc, lf-6.6.52_2.2.1).
 MKIMAGE_URL=https://github.com/nxp-imx/imx-mkimage.git
 MKIMAGE_COMMIT=81fca6434be0610f3f9216a762aadc4dc3e8d8db
@@ -38,7 +51,8 @@ LPDDR_FW_VERSION=_v202409
 SOC_REV=B0
 
 # Arm GNU Toolchain for the SM and the OEI (their makefiles expect 15.2.rel1;
-# the Zephyr SDK's arm-zephyr-eabi lacks newlib's caddr_t).
+# the Zephyr SDK's arm-zephyr-eabi lacks newlib's caddr_t). TF-A and U-Boot
+# are built with the Zephyr SDK's aarch64-zephyr-elf (ZEPHYR_SDK_INSTALL_DIR).
 ARM_TC=arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi
 ARM_TC_URL=https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/$ARM_TC.tar.xz
 ARM_TC_SHA256=597893282ac8c6ab1a4073977f2362990184599643b4c5ee34870a8215783a16

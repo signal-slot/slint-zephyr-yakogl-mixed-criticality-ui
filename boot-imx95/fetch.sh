@@ -7,7 +7,8 @@
 #   1. Toradex's System Manager, with boot-imx95/patches/imx-sm-toradex/*
 #      applied (the display to the M7's logical machine);
 #   2. Toradex's OEI (the module's DRAM training);
-#   3. NXP's imx-mkimage;
+#   3. NXP's imx-mkimage, NXP's TF-A with Toradex's patch and Toradex's
+#      U-Boot (the A55's chain);
 #   4. NXP's ELE firmware and LPDDR4X training firmware, unpacked from NXP's
 #      archives, which are under NXP's EULA: pass --accept-nxp-eula to accept
 #      it (the archives' own --auto-accept); without it they are downloaded
@@ -73,6 +74,20 @@ echo "fetch: $OEI_URL"
 git_at "$SRC/imx-oei-toradex" "$OEI_URL" "$OEI_COMMIT"
 echo "fetch: $MKIMAGE_URL"
 git_at "$SRC/imx-mkimage" "$MKIMAGE_URL" "$MKIMAGE_COMMIT"
+echo "fetch: $UBOOT_URL"
+git_at "$SRC/u-boot-toradex" "$UBOOT_URL" "$UBOOT_COMMIT"
+echo "fetch: $TDX_LAYER_URL"
+git_at "$SRC/meta-toradex-nxp" "$TDX_LAYER_URL" "$TDX_LAYER_COMMIT"
+ATF=$SRC/imx-atf
+ATF_ID=$ATF_COMMIT+$(sha256sum "$SRC/meta-toradex-nxp/$TDX_ATF_PATCH" | cut -c1-16)
+if [ "$(cat "$ATF/.mcui-patched" 2>/dev/null)" != "$ATF_ID" ]; then
+	rm -rf "$ATF"
+	echo "fetch: $ATF_URL"
+	git_at "$ATF" "$ATF_URL" "$ATF_COMMIT"
+	echo "patch: $(basename "$TDX_ATF_PATCH")"
+	git -C "$ATF" apply "$SRC/meta-toradex-nxp/$TDX_ATF_PATCH"
+	echo "$ATF_ID" > "$ATF/.mcui-patched"
+fi
 
 # --- 4. NXP firmware ----------------------------------------------------------------
 download "$NXP_MIRROR/$FW_IMX.bin" "$FW_IMX_SHA256" "$DL/$FW_IMX.bin"

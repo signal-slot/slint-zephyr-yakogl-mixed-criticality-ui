@@ -154,16 +154,22 @@ A55 のセキュア側には、システム全体の操作（`SYS`）が残っ�
 | OEI と DRAM のトレーニング | Toradex の imx-oei（`toradex-verdin-imx95`、`ddr`）。NXP の firmware-imx 8.26.1 の LPDDR4X のファームウェア（EULA） |
 | SM | Toradex の imx-sm に上のパッチを当てたもの |
 | M7 | `platform/fw` を `verdin_imx95/mimx9596/m7/ddr` でビルドしたもの。0x80000000 に読み込み、そこから始める |
+| A55 の起動チェーン | U-Boot の SPL、NXP の TF-A（Toradex のパッチ 1 つ）、Toradex の U-Boot。TF-A は 0x8A200000、U-Boot は 0x90200000 で、どちらも M7 のイメージ（0x80000000〜0x83FFFFFF）に重ならない |
 
 NXP のファームウェアは、`fetch.sh --accept-nxp-eula` で展開する。
 SM と OEI は、それぞれの makefile が求める Arm GNU Toolchain 15.2.rel1 でビルドする。
+TF-A と U-Boot は、Zephyr SDK の aarch64-zephyr-elf でビルドする。
 
-2026-11-22 時点では、imx-mkimage の `flash_m7_ddr` で組む。
-このイメージで起動するのは SM と M7 だけで、A55 は起動しない（A55 の論理マシンにイメージがないことを、SM は `skip=1` で許している）。
-A55 の側（SPL と TF-A と、そのあとに起動するもの。`flash_all_ddr`）は、まだ入れていない。
+`build.sh` は imx-mkimage の `flash_all_ddr` で組む。
+SM が M7 と A55 を起動し、A55 では SPL、TF-A、U-Boot の順に進む。
+U-Boot は Toradex のもので、環境も Toradex のままである。
+U-Boot から Supervisor を起動する設定は、まだ入れていない。
+このイメージで Torizon の Linux を起動しても、Linux は表示、LPI2C2、LPI2C3 を使えない（SM の設定で M7 のものにしたため）。LPI2C2 のエキスパンダーにある USB の enable と Ethernet の PHY のリセットも、Linux からは動かせない。
+`--m7-only` を付けると `flash_m7_ddr` で組み、SM と M7 だけが起動する（A55 の論理マシンにイメージがないことを、SM は `skip=1` で許している）。
 
-ホストでは、`fetch.sh` と `build.sh` が通り、警告なしで SM と OEI がビルドできることを確かめた。
-2 回のビルドで、`flash.bin` は SM に埋め込まれたビルドの日時（19 バイト）だけが違った。
+ホストでは、空の作業ディレクトリから `fetch.sh` と `build.sh` が通り、SM、OEI、TF-A、U-Boot がビルドできることを確かめた（2026-11-22）。
+SM の構成ツールの警告 2 つ（`CLK_LPUART2`）は、Toradex の設定のものである。U-Boot のログの警告は、ホストのコンパイラーでビルドする U-Boot のツールのものと、リンカーが `-z norelro` を無視するというものである。
+`--m7-only` の 2 回のビルドでは、`flash.bin` は SM に埋め込まれたビルドの日時（19 バイト）だけが違った。
 
 ## 実機で確かめること
 
