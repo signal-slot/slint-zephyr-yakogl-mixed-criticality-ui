@@ -91,8 +91,17 @@ MU の送信は、相手が前の語を読むまで待つ。
 A55 が止まると、M7 の 2 回目の送信が戻らなくなり、安全層の側まで止まってしまう。
 データのない汎用割り込みなら、前の合図が残っていても待たない。リングはどちらにしても共有メモリにあるので、合図は 1 つ残っていれば足りる。
 
-A55 の側（Supervisor の `link_ipm.c` を、verdin_imx95 の A55 で MU7 の A 側と 0x84000000 につなぐこと）は、まだ書いていない。
+A55 の側は、Supervisor の `supervisor/core/link_ipm.c` が同じリングを持つ。
+ドアベルは `MCUI_LINK_DOORBELL_MBOX` で MU7 の A 側を鳴らす。
+MU7 の A 側のノードと共有メモリは `supervisor/boards/verdin_imx95_mimx9596_a55.overlay` に書いた（Zephyr の MIMX95 の A55 の devicetree に MU7 はない）。
+2026-11-22 時点で、Supervisor 自身のソースは verdin_imx95 の A55 向けにエラーも警告もなくコンパイルできる。
+ただし、イメージはリンクまで進まない。
+yakogl の PR #9043 のボードでは、`YAKOGL_VERDIN_IMX95` が Rust のドライバーと `yd_zephyr.c` を必ずビルドする。一方で、`yd_zephyr.c` が使うログモジュールは、GPU、表示、記録のどれかを有効にしたときにしか定義されない。
+yakogl の GPU を使わないこの Supervisor では、そのためにコンパイルが止まる。
+これは yakogl の側で直す。
+
 A55 の絵も、DPU が読めるように、0x84000000〜0x87FFFFFF に置く必要がある。
+Supervisor のリッチ UI の表示用バッファの置き場所は、まだ変えていない。
 
 ## System Manager の設定
 

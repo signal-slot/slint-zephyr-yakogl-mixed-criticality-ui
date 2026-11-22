@@ -178,8 +178,12 @@ config MCUI_LINK_SIM
 	select MCUI_PLATFORM_CORE
 
 config MCUI_LINK_IPM
-	bool "Mailbox + shared memory to the R5F (hardware)"
-	depends on IPM
+	bool "Mailbox + shared memory to the MCU core (hardware)"
+	depends on IPM || (MBOX && DT_HAS_MCUI_LINK_MBOX_ENABLED)
+	help
+	  The rings of include/mcui/shm_link.h in the chosen zephyr,ipc_shm,
+	  with a mailbox as the doorbell: the AM62P's R5F, the i.MX 95's M7
+	  (MCUI_LINK_DOORBELL_MBOX).
 
 config MCUI_LINK_RING
 	bool "Frame ring in shared memory to the M7 (Verdin iMX8M Plus)"
@@ -233,6 +237,17 @@ config MCUI_LINK_RING_PRIORITY
 	  thread reports. A poll is a handful of reads.
 
 endif # MCUI_LINK_RING
+
+config MCUI_LINK_DOORBELL_MBOX
+	bool "The link's doorbell is a mailbox in signalling mode"
+	depends on MCUI_LINK_IPM && MBOX && DT_HAS_MCUI_LINK_MBOX_ENABLED
+	default y
+	help
+	  The mcui,link-mbox node's mailbox, sent without data (the i.MX 95's
+	  MU7), instead of the chosen zephyr,ipc IPM device. As in
+	  platform/fw (MCUI_FW_LINK_MBOX): Zephyr's IPM over a mailbox sends
+	  a data word, which on the i.MX MU waits until the other core has
+	  read the previous one.
 
 config MCUI_M7_BOOT
 	bool "Start the M7 platform firmware from the Supervisor (Verdin iMX8M Plus)"

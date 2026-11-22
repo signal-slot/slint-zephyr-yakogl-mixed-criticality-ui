@@ -1,0 +1,44 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * The Supervisor on the Verdin iMX95's Cortex-A55 (yakogl's board): the
+ * platform link to the M7's firmware (platform/fw on
+ * verdin_imx95/mimx9596/m7/ddr). The same rings and addresses as the M7's
+ * side; docs/imx95-m7-display.md.
+ */
+
+#include <zephyr/dt-bindings/interrupt-controller/arm-gic.h>
+
+/ {
+	chosen {
+		zephyr,ipc_shm = &link_shm;
+	};
+
+	/* The start of the window the System Manager's configuration shares
+	 * between the A55 and the M7 (0x84000000-0x87FFFFFF,
+	 * boot-imx95/patches/imx-sm-toradex); the link maps it non-cacheable
+	 * (core/link_ipm.c). */
+	link_shm: memory@84000000 {
+		compatible = "mmio-sram";
+		reg = <0x84000000 DT_SIZE_M(2)>;
+	};
+
+	/* MU7's A side; the M7 has the B side (0x42440000). The interrupt is
+	 * NXP's Linux imx95.dtsi's for mu7 (Zephyr's MIMX95 A55 devicetree has
+	 * no MU7 node). */
+	mu7a: mbox@42430000 {
+		compatible = "nxp,mbox-imx-mu";
+		reg = <0x42430000 DT_SIZE_K(64)>;
+		interrupts = <GIC_SPI 234 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>;
+		rx-channels = <1>;
+		#mbox-cells = <1>;
+	};
+
+	/* The doorbell to and from the M7: general-purpose interrupt 0 in both
+	 * directions, without data (MCUI_LINK_DOORBELL_MBOX). */
+	link_mbox {
+		compatible = "mcui,link-mbox";
+		mboxes = <&mu7a 0>, <&mu7a 0>;
+		mbox-names = "tx", "rx";
+	};
+};

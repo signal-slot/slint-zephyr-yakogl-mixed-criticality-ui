@@ -10,7 +10,11 @@
 #include "supervisor.h"
 #include <mcui/shm_link.h>
 #include <mcui/am62p_dss.h>
+#if defined(CONFIG_MCUI_LINK_DOORBELL_MBOX)
+#include <zephyr/drivers/mbox.h>
+#else
 #include <zephyr/drivers/ipm.h>
+#endif
 #include <zephyr/kernel/mm.h>
 #include <zephyr/logging/log.h>
 #include <string.h>
@@ -27,7 +31,14 @@ BUILD_ASSERT(CLUSTER_FRAME_FMT_RGB565 == AM62P_DSS_FMT_RGB565 &&
 #define SHM_BASE DT_REG_ADDR(DT_CHOSEN(zephyr_ipc_shm))
 #define SHM_SIZE DT_REG_SIZE(DT_CHOSEN(zephyr_ipc_shm))
 
+#if defined(CONFIG_MCUI_LINK_DOORBELL_MBOX)
+/* the doorbell without data (MCUI_LINK_DOORBELL_MBOX) */
+#define LINK_MBOX_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(mcui_link_mbox)
+static const struct mbox_dt_spec bell_tx = MBOX_DT_SPEC_GET(LINK_MBOX_NODE, tx);
+static const struct mbox_dt_spec bell_rx = MBOX_DT_SPEC_GET(LINK_MBOX_NODE, rx);
+#else
 static const struct device *ipm = DEVICE_DT_GET(DT_CHOSEN(zephyr_ipc));
+#endif
 static struct shm_ring *tx_ring; /* a53 -> r5f */
 static struct shm_ring *rx_ring; /* r5f -> a53 */
 static struct cluster_snapshot latest;
@@ -109,6 +120,25 @@ static void rx_work_fn(struct k_work *w)
 	}
 }
 
+#if defined(CONFIG_MCUI_LINK_DOORBELL_MBOX)
+static void mbox_cb(const struct device *dev, mbox_channel_id_t channel, void *user_data,
+		    struct mbox_msg *data)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(channel);
+	ARG_UNUSED(user_data);
+	ARG_UNUSED(data);
+	k_work_submit(&rx_work);
+}
+
+static void kick(void)
+{
+	/* no data: a doorbell still pending is as good as a new one */
+	if (mbox_send_dt(&bell_tx, NULL) != 0) {
+		kick_failures++;
+	}
+}
+#else
 static void ipm_cb(const struct device *dev, void *user_data, uint32_t id, volatile void *data)
 {
 	ARG_UNUSED(dev);
@@ -124,6 +154,7 @@ static void kick(void)
 		kick_failures++;
 	}
 }
+#endif
 
 void platform_link_send_heartbeat(uint32_t counter, uint32_t sup_state)
 {
@@ -222,12 +253,28 @@ int platform_link_init(void)
 	rx_ring = (struct shm_ring *)(base + SHM_R5F_TO_A53_OFFSET);
 	shm_ring_init(tx_ring);
 	k_work_init(&rx_work, rx_work_fn);
+#if defined(CONFIG_MCUI_LINK_DOORBELL_MBOX)
+	if (!device_is_ready(bell_rx.dev) || !device_is_ready(bell_tx.dev)) {
+		LOG_ERR("link mailbox not ready");
+		return -ENODEV;
+	}
+	int ret = mbox_register_callback_dt(&bell_rx, mbox_cb, NULL);
+
+	if (ret == 0) {
+		ret = mbox_set_enabled_dt(&bell_rx, true);
+	}
+	if (ret != 0) {
+		LOG_ERR("link mailbox: %d", ret);
+		return ret;
+	}
+#else
 	if (!device_is_ready(ipm)) {
 		LOG_ERR("IPM device not ready");
 		return -ENODEV;
 	}
 	ipm_register_callback(ipm, ipm_cb, NULL);
 	ipm_set_enabled(ipm, 1);
+#endif
 	LOG_INF("platform link: mailbox + shared memory at 0x%lx (%s)", (unsigned long)SHM_BASE,
 		shm_ring_ready(rx_ring) ? "R5F ring ready" : "waiting for R5F");
 	return 0;
