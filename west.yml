@@ -45,5 +45,5 @@ manifest:
     # firmware's Rust crate takes it by path (platform/fw/rust/hwlayer.cmake).
     - name: hwlayer-manager
       remote: signal-slot
-      revision: fc9dd236ae8777c85f6a17c6e813e64ab0d73794
+      revision: 4e698d34c00b826fd151d769f2e97d6a30c90e9a
       path: modules/lib/hwlayer-manager
