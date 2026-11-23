@@ -115,7 +115,8 @@ scripts/run-qemu.sh build/sup        # serial shell; quit with Ctrl-A x
 On QEMU the MCU's platform model runs on the A53 (thread `r5f_sim`) and its
 inputs are set from the Supervisor's shell. The `cluster` application starts
 at boot. It draws nothing: it reads the fuel and the trip and computes a
-range index with a checked division, which panics at 0 mL.
+range index (none with an empty tank), and a touch makes it fault on purpose
+(`mcui touch <x> <y>`).
 
 ```
 mcui app list             # slot states
@@ -229,10 +230,10 @@ not on yakogl's main branch yet.
   refuel, on by default).
 - Stop the application and the rich UI goes away while the safety layer
   stays live and says FULL UI RESTARTING: `mcui app stop cluster` on the A53
-  shell (UART_3), a finger on the panel (the application is stopped while
-  the finger is down and started again when it lifts), or a tank run dry
-  (the application faults at 0 mL and restarts after the backoff, 3 s for the
-  first one in `richui.conf`).
+  shell (UART_3), or a finger on the panel: the application faults (a Rust
+  panic, then BRK), the Supervisor terminates only it and restarts it after
+  the backoff (3 s for the first one in `richui.conf`). An empty tank is not
+  a fault.
 
 ## Verdin iMX8M Plus (route 3)
 

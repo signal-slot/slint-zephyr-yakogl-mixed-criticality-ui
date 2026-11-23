@@ -7,10 +7,8 @@
 // from the app's own heap partition.  Rendering uses Slint's software
 // renderer directly into the app surface handed out by the Supervisor.
 //
-// Faults are real: `range_index` divides the distance driven by the fuel
-// left in the tank; Rust's checked integer division panics at 0 L, the
-// panic handler logs and executes BRK, and the Supervisor terminates only
-// this app.
+// An empty tank is not a fault: the range index keeps its last value. A
+// panic (the handler logs and executes BRK) terminates only this app.
 #![no_std]
 
 extern crate alloc;
@@ -260,9 +258,11 @@ pub extern "C" fn cluster_app_main(ctx: *const AppContext) -> i32 {
         ui.set_hr(hr);
         ui.set_hr_valid(hr_valid);
         if fuel_valid && trip_valid {
-            // metres per litre left in the tank: a real division by the real fuel value
+            // metres per litre left in the tank; none with an empty tank
             let trip_m = trip.min(2_000_000);
-            ui.set_range_index(trip_m * 1000 / fuel);
+            if let Some(ri) = (trip_m * 1000).checked_div(fuel) {
+                ui.set_range_index(ri);
+            }
         }
         ui.set_frame(frame as i32);
 

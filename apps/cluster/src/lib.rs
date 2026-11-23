@@ -14,11 +14,11 @@
 // platform's capability system calls (the C shim in sdk/runtime) and the
 // application's own heap partition.
 //
-// Faults are real: the range index divides the distance driven since the
-// last refuel by the fuel left in the tank; Rust's checked integer division
-// panics at 0 mL (on the board: the tank run dry; on QEMU: `mcui plat fuel 0`),
-// the panic handler logs and executes BRK, and the Supervisor terminates only
-// this application.
+// Faults are real and on request: a touch of the panel (on QEMU,
+// `mcui touch <x> <y>`) makes it panic; the panic handler logs and executes
+// BRK, and the Supervisor terminates only this application, then restarts it
+// after its backoff. The rich UI goes with it while the safety layer keeps
+// running. An empty tank is not a fault: the range index then reads none.
 #![no_std]
 
 extern crate alloc;
@@ -59,11 +59,13 @@ pub struct SensorValue {
     timestamp_ms: u64,
 }
 
+const EV_INPUT: u32 = 1 << 1;
 const EV_SENSOR: u32 = 1 << 2;
 const EV_TERMINATE: u32 = 1 << 31;
 const SENSOR_VALID: u32 = 1;
 const SENSOR_FUEL_ML: u32 = 2;
 const SENSOR_TRIP_M: u32 = 5;
+const INPUT_TOUCH_DOWN: u32 = 1;
 
 extern "C" {
     fn mcui_malloc(n: usize) -> *mut u8;
@@ -147,9 +149,9 @@ fn sensor(id: u32) -> (i32, bool) {
 }
 
 /// Metres driven per litre left: distance since the refuel x 1000 / fuel in
-/// mL. A checked division, so 0 mL is a panic (and a real fault), not 0.
-fn range_index(trip_m: i32, fuel_ml: i32) -> i32 {
-    trip_m.saturating_mul(1000).checked_div(fuel_ml).expect("range index: no fuel")
+/// mL; none with an empty tank.
+fn range_index(trip_m: i32, fuel_ml: i32) -> Option<i32> {
+    trip_m.saturating_mul(1000).checked_div(fuel_ml)
 }
 
 #[no_mangle]
@@ -160,13 +162,18 @@ pub extern "C" fn cluster_app_main(ctx: *const AppContext) -> i32 {
 
     let mut last_log_ms = 0u64;
     loop {
-        let ev = unsafe { rt_wait(EV_SENSOR | EV_TERMINATE, 100) };
+        let ev = unsafe { rt_wait(EV_INPUT | EV_SENSOR | EV_TERMINATE, 100) };
         if ev & EV_TERMINATE != 0 {
             return 0;
         }
-        // drain input (unused; touch stop/start is the Supervisor's)
+        // A touch is the request for a fault.
         let mut e = InputEvent::default();
-        while unsafe { rt_input_read(&mut e) } == 1 {}
+        while unsafe { rt_input_read(&mut e) } == 1 {
+            if e.type_ == INPUT_TOUCH_DOWN {
+                let (x, y) = (e.x, e.y);
+                panic!("touch at {},{}: fault on request", x, y);
+            }
+        }
 
         let (fuel, fuel_valid) = sensor(SENSOR_FUEL_ML);
         let (trip, trip_valid) = sensor(SENSOR_TRIP_M);
@@ -175,7 +182,10 @@ pub extern "C" fn cluster_app_main(ctx: *const AppContext) -> i32 {
             let now = unsafe { rt_time_get() };
             if now.saturating_sub(last_log_ms) >= 60_000 {
                 last_log_ms = now;
-                applog!("range index {} m/L", ri);
+                match ri {
+                    Some(ri) => applog!("range index {} m/L", ri),
+                    None => applog!("range index -- (no fuel)"),
+                }
             }
         }
     }

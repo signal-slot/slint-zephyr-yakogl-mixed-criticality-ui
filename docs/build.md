@@ -35,7 +35,7 @@ scripts/run-qemu.sh build/sup          # 対話シェル。終了は Ctrl-A x
 
 - 同梱するアプリは `supervisor/CMakeLists.txt` の `MCUI_APPS` で決まる。`apps/<name>/` の `main.c` と `app.json` からビルドし、チェックアウトの開発用鍵 `sdk/keys/dev_ed25519.pem`（無ければ最初のビルドで作られる、`docs/security.md`）で署名して `build/sup/apps/<name>.pkg` を出力し、イメージに埋め込む。
 - 初回起動時（RAM ディスクが空のとき）に `CONFIG_MCUI_PROVISION_APPS`（既定 `hello`）を SD 相当領域へ書き出す。デモを起動するには `-DCONFIG_MCUI_PROVISION_APPS=\"cluster\"` を付けてビルドする。
-  `cluster` は何も描かないアプリで、燃料と走行距離を読み、燃料 0 mL で検査付き除算が panic して fault する（`apps/cluster/src/lib.rs`）。
+  `cluster` は何も描かないアプリで、燃料と走行距離を読む。パネルに触れると（QEMU では `mcui touch <x> <y>`）、わざと panic して fault する（`apps/cluster/src/lib.rs`）。燃料 0 mL では fault しない。
 - 実機向け（コンパイル確認のみ）: `west build -b verdin_am62p/am62p54/a53 -d build/sup_verdin supervisor -- -DZEPHYR_EXTRA_MODULES="$MCUI_EXTRA_MODULES"`。ボード設定（`supervisor/boards/verdin_am62p_am62p54_a53.conf`）は GPU サービスを YakoGL で動かす（`CONFIG_YAKOGL=y`、yakogl の PowerVR ドライバ `CONFIG_YAKOGL_DRV_GPU_PVR` はボードの GPU ノードで既定 y）。PowerVR ドライバは yakogl の gitignore されたファームウェア `driver/src/fw/pvr_fw_blob.h`（yakogl の `driver/tools/mkfwblob.sh` が実機の `rgx.fw` から作る）が無いとコンパイルできないので、それが無いホストでは `-DCONFIG_YAKOGL=n -DCONFIG_YAKOGL_DRV_GPU_PVR=n` を足してソフトウェアの GPU サービスでビルドする（CI はこの形）。
 
 - `memcpy`、`memmove`、`memset` はツールチェインの C ライブラリ（picolibc）の速度優先ビルドのものをリンクする
@@ -189,9 +189,9 @@ R5F が描く要素（クラスターではテルテール、ギア、READY、�
 その「サンドボックスされた単位」は Rust の `apps/cluster`（既定の `MCUI_RUST_APPS`）。
 このアプリは何も描かない。リッチ UI の描画前は A53 の絵を出さず、安全レイヤだけが見える（`supervisor/core/display.c`）。
 アプリが落ちている間は R5F が不透明背景を出す。
-アプリの停止は A53 シェルの `mcui app stop cluster`、パネルのタッチ（押している間停止し、離すと再開）、
-または燃料切れ（燃料 0 mL で `apps/cluster` の検査付き除算が panic して fault する）で起こす。
-R5F シェルに燃料を直接設定するコマンドは無い（`mcui plat fuel` は QEMU の構成だけ）ので、実機では走って使い切る。
+アプリの停止は A53 シェルの `mcui app stop cluster` で、アプリの fault はパネルのタッチで起こす。
+タッチで `apps/cluster` が panic し、Supervisor はこのアプリだけを終わらせて、バックオフのあとで再起動する。
+燃料切れでは fault しない。
 
 **実機確認（2026-11-07、Verdin AM62P）。** 公開版 yakogl に合わせた現在の形（PowerVR ドライバは
 yakogl の `CONFIG_YAKOGL_DRV_GPU_PVR`、GL は YakoGL、ボードと SoC は yakogl の定義、Slint のプログラムは

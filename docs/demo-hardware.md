@@ -11,7 +11,7 @@
 | 方向指示器 | レバー（GPIO ×2） | `indicator_left/right` |
 | 給油ノズル | 模型の給油口に差すノズル。ノズル側の磁石とリードスイッチ（GPIO、`nozzle` キー） | `nozzle_inserted`。停車中のみ 400 mL/s で給油 |
 
-燃料は走行距離と時間で減る（0.5 mL/m + アイドル 20 mL/s、タンク 4 L）。`0 L` になると R5F がエンジン停止と `FUEL EMPTY` 警告を表示し、サンドボックスのアプリ `apps/cluster` の航続指数の計算（走行距離 ÷ 残燃料、検査付き除算）が panic して本物の fault が起きる。給油で残燃料が正になると `input_gen` が進み、Supervisor が即時に再試行する。
+燃料は走行距離と時間で減る（0.5 mL/m + アイドル 20 mL/s、タンク 4 L）。`0 L` になると R5F がエンジン停止と `FUEL EMPTY` 警告を表示する。サンドボックスのアプリ `apps/cluster` は、燃料 0 では航続指数を出さないだけで fault しない（2026-11-23 まで panic して fault していた）。本物の fault はパネルのタッチで起こす。
 
 ## 医療モニター
 
@@ -55,8 +55,8 @@ A53 側のクラスタアプリは `CONFIG_MCUI_AUTOSTART_APP`（既定 `cluster
   配線するまで `demo_inputs` を `status = "disabled"` に。
 - 原因 2: 2 枚のフレームバッファでは R5F の vsync フリップ前に A53 が表示中のバッファを上書きしてティアリング。
   3 枚（トリプルバッファ）に変更。
-- 当時の cluster アプリは燃料 0 で除算しないようにした（"RANGE INDEX --"）。今の `apps/cluster`（何も描かない Rust アプリ）は
-  燃料 0 mL で panic して fault する。デモモードの自動給油（下記）で復帰する。fault 試験用のアプリ
+- 当時の cluster アプリは燃料 0 で除算しないようにした（"RANGE INDEX --"）。今の `apps/cluster`（何も描かない Rust アプリ）も
+  燃料 0 mL では fault せず、パネルのタッチで fault する。fault 試験用のアプリ
   `t_divzero` は `mcui app load t_divzero` で明示的に起動する（`hello_crash` は `-DMCUI_EXTRA_APPS=hello_crash` で
   埋め込んだときだけ）。
 - 5 分の連続試験（満タン→空）: rich UI の断絶 0 回、fault 0 回、ハートビート警告 0 回。
@@ -72,10 +72,8 @@ A53 側のクラスタアプリは `CONFIG_MCUI_AUTOSTART_APP`（既定 `cluster
 - **デモモード（自動給油）**: R5F シェルの `plat demo on`。燃料 0 で停車後に自動でノズルを挿し、満タンに
   なったら元のアクセル開度に戻して再発進する。`plat demo off` で解除。既定 y（Kconfig
   `MCUI_FW_DEMO_AUTOREFUEL`）。実機で満タン→空→自動給油→再発進の 1 サイクルを確認済み。
-  2026-11-23 の AM62P（SBL 起動）では、燃料が空になったのは起動から 5 分 15 秒後で、停車して給油されるまでの
-  約 14 秒に `apps/cluster` が 14 回 fault して再起動した（`range index: no fuel`、BRK による panic のトラップ）。
-  給油のあとは fault しない。fault の回数は満タンから空までの 1 サイクルごとに増えるので、長く動かすと
-  `mcui app list` の `faults` は大きくなる（2026-11-21 には 24 分で 53）。
+  燃料 0 mL で panic していたころの `apps/cluster` は、空になるたびに給油されるまで fault を繰り返した
+  （2026-11-23 の AM62P で、起動から 5 分 15 秒後に空になり、約 14 秒に 14 回。2026-11-21 には 24 分で 53 回）。
 - **安全層のデザイン強制**: `plat scene auto|cluster|medical`。
 
 注意: 実機ではアプリの再ロード（stop→start / フォールト再起動）が MMU 権限フォールトになる既知問題がある
