@@ -270,6 +270,41 @@ ZTEST(supervisor, test_divzero_from_real_input_and_input_triggered_retry)
 	app_unload(s);
 }
 
+ZTEST(supervisor, test_no_restart_while_the_panel_is_touched)
+{
+	int rc;
+	struct plat *p = platform_sim_state();
+
+	p->fuel_ml = 0;
+	p->input_gen++;
+	k_sleep(K_MSEC(120));
+	app_touch_state(true);
+	struct app_slot *s = load_embedded("t_divzero", &rc);
+
+	zassert_equal(rc, 0);
+	zassert_true(wait_fault(s, 1, 3000), "division by zero did not fault");
+	uint32_t restarts = s->restart_count;
+
+	/* past the longest backoff (earlier tests may have raised this slot's):
+	 * held while the finger is down */
+	k_sleep(K_MSEC(CONFIG_MCUI_APP_RESTART_BACKOFF_MS * 16 + 200));
+	zassert_equal(s->restart_count, restarts, "restarted while the panel was touched");
+	zassert_equal(s->state, CLUSTER_APP_WAIT_RESTART);
+
+	/* the release starts it at once */
+	app_touch_state(false);
+	int64_t t0 = k_uptime_get();
+
+	while (s->restart_count <= restarts && k_uptime_get() - t0 < 400) {
+		k_sleep(K_MSEC(5));
+	}
+	zassert_true(s->restart_count > restarts, "no restart after the release");
+	p->fuel_ml = 2500;
+	p->input_gen++;
+	k_sleep(K_MSEC(200));
+	app_unload(s);
+}
+
 ZTEST(supervisor, test_repeated_crashes_do_not_leak)
 {
 	int rc;

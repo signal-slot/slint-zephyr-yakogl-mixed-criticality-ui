@@ -587,6 +587,8 @@ static void reclaim_work_fn(struct k_work *w)
 	schedule_restart(s);
 }
 
+static atomic_t panel_touched;
+
 static void restart_work_fn(struct k_work *w)
 {
 	struct k_work_delayable *dw = k_work_delayable_from_work(w);
@@ -594,6 +596,17 @@ static void restart_work_fn(struct k_work *w)
 
 	if (s->state != CLUSTER_APP_WAIT_RESTART && s->state != CLUSTER_APP_CRASH_LOOP) {
 		return;
+	}
+	if (atomic_get(&panel_touched)) {
+		/* The release starts it (app_touch_state). A release between the
+		 * check and the flag finds no flag: look again, and go on only if
+		 * the release has not taken the flag itself. */
+		atomic_set(&s->restart_held, 1);
+		if (atomic_get(&panel_touched) || !atomic_cas(&s->restart_held, 1, 0)) {
+			LOG_INF("slot %d [%s]: restart held while the panel is touched", s->index,
+				s->manifest.app_id);
+			return;
+		}
 	}
 	if (s->pkg_buf == NULL) {
 		set_state(s, CLUSTER_APP_STOPPED);
@@ -641,6 +654,23 @@ static void touch_start_work_fn(struct k_work *w)
 	}
 	if (rc != 0) {
 		LOG_ERR("slot %d: touch start failed (%d)", s->index, rc);
+	}
+}
+
+void app_touch_state(bool down)
+{
+	atomic_set(&panel_touched, down ? 1 : 0);
+	if (down) {
+		return;
+	}
+	for (int i = 0; i < MCUI_MAX_APPS; i++) {
+		struct app_slot *s = &slots[i];
+
+		if (atomic_cas(&s->restart_held, 1, 0)) {
+			LOG_INF("slot %d [%s]: panel released -> restart", s->index,
+				s->manifest.app_id);
+			k_work_reschedule(&s->restart_work, K_NO_WAIT);
+		}
 	}
 }
 

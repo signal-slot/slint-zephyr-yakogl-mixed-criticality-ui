@@ -324,6 +324,9 @@ void display_push_touch(int type, int x, int y)
 	};
 	struct app_slot *s = focus;
 
+	if (type == CLUSTER_INPUT_TOUCH_DOWN || type == CLUSTER_INPUT_TOUCH_UP) {
+		app_touch_state(type == CLUSTER_INPUT_TOUCH_DOWN);
+	}
 	if (s && s->state == CLUSTER_APP_RUNNING && (s->caps & CLUSTER_CAP_INPUT)) {
 		if (k_msgq_put(&s->input_q, &ev, K_NO_WAIT) == 0) {
 			app_post_event(s, CLUSTER_EV_INPUT);

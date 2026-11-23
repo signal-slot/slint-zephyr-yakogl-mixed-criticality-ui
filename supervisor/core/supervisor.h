@@ -99,6 +99,9 @@ struct app_slot {
 	struct k_work touch_start_work;
 	struct k_work_delayable restart_work;
 	struct k_work_delayable stable_work;
+	/* set when the restart came due while the panel was touched; the
+	 * release starts it (app_touch_state) */
+	atomic_t restart_held;
 };
 
 /* ---- app_runtime.c ---- */
@@ -234,6 +237,10 @@ void display_get_stats(struct display_stats *out);
 /* Touch gesture: press stops the focused app, release starts it again. */
 void app_touch_press(void);
 void app_touch_release(void);
+/* Whether the panel is touched (every press and release, whoever consumes
+ * it): no application is restarted while it is, so an application a touch
+ * made fault stays down until the finger lifts. */
+void app_touch_state(bool down);
 /* slot (re)initialised or reclaimed: forget the handed-over frame */
 void display_slot_reset(struct app_slot *s);
 const uint16_t *display_output_fb(void);
