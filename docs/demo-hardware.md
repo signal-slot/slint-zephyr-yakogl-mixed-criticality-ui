@@ -56,7 +56,10 @@ A53 側のクラスタアプリは `CONFIG_MCUI_AUTOSTART_APP`（既定 `cluster
 - 原因 2: 2 枚のフレームバッファでは R5F の vsync フリップ前に A53 が表示中のバッファを上書きしてティアリング。
   3 枚（トリプルバッファ）に変更。
 - 当時の cluster アプリは燃料 0 で除算しないようにした（"RANGE INDEX --"）。今の `apps/cluster`（何も描かない Rust アプリ）も
-  燃料 0 mL では fault せず、パネルのタッチで fault する。fault 試験用のアプリ
+  燃料 0 mL では fault せず、パネルのタッチで fault する。触れている間は再起動しない（Supervisor が保留し、
+  離すと再起動する）。2026-11-23 の AM62P（SBL 起動）で確認した：タッチで fault して再起動を 5 回、
+  触れている間はリッチ UI が消えたままで離すと戻ることを所有者が画面で確かめ、燃料が空になる 6 回の間
+  fault は 0 回。fault 試験用のアプリ
   `t_divzero` は `mcui app load t_divzero` で明示的に起動する（`hello_crash` は `-DMCUI_EXTRA_APPS=hello_crash` で
   埋め込んだときだけ）。
 - 5 分の連続試験（満タン→空）: rich UI の断絶 0 回、fault 0 回、ハートビート警告 0 回。
