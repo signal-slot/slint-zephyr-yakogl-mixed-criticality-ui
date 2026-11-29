@@ -280,7 +280,47 @@ int platform_link_init(void)
 	return 0;
 }
 
-#if defined(CONFIG_MCUI_RICH_UI_SLINT)
+#if defined(CONFIG_MCUI_RICH_UI_SLINT) && defined(CONFIG_YAKOGL_GPU_MALI)
+/* The rich UI's scan-out buffers on the Mali (the Verdin iMX95): yakogl's
+ * Mali back end renders only into its own carve-out, so they are cut from
+ * the carve-out's window memory (CONFIG_YAKOGL_MALI_WINDOW_BYTES), which is
+ * physically contiguous and inside this image's memory: the M7's display
+ * controller reads it there (the System Manager's configuration lets the
+ * M7's domain read this image's memory, docs/imx95-m7-display.md).
+ * yakogl's src/osal/zephyr_mali_board.h; callable before eglInitialize. */
+int osal_zephyr_mali_window_mem(uintptr_t *phys, void **cpu, size_t *bytes);
+
+#define FRAME_BYTES ((size_t)PLAT_DISPLAY_W * PLAT_DISPLAY_H * 4)
+BUILD_ASSERT(CONFIG_YAKOGL_MALI_WINDOW_BYTES >= PLATFORM_LINK_FRAME_BUFS * FRAME_BYTES,
+	     "CONFIG_YAKOGL_MALI_WINDOW_BYTES holds the rich UI's scan-out buffers");
+
+int platform_link_frame_buffers(uint32_t width, uint32_t height, uint64_t *pa, unsigned int max)
+{
+	unsigned int n = MIN(max, (unsigned int)PLATFORM_LINK_FRAME_BUFS);
+	uintptr_t phys = 0;
+	void *cpu = NULL;
+	size_t bytes = 0;
+	int rc;
+
+	if (width != PLAT_DISPLAY_W || height != PLAT_DISPLAY_H) {
+		return -EINVAL;
+	}
+	rc = osal_zephyr_mali_window_mem(&phys, &cpu, &bytes);
+	if (rc == 0 && bytes < PLATFORM_LINK_FRAME_BUFS * FRAME_BYTES) {
+		rc = -ENOMEM;
+	}
+	if (rc != 0) {
+		LOG_ERR("no window memory for the scan-out buffers: %d (%zu bytes)", rc, bytes);
+		return rc;
+	}
+	LOG_INF("scan-out: %u buffers of %zu bytes at 0x%lx (the Mali window memory)", n,
+		FRAME_BYTES, (unsigned long)phys);
+	for (unsigned int i = 0; i < n; i++) {
+		pa[i] = phys + (uint64_t)i * FRAME_BYTES;
+	}
+	return (int)n;
+}
+#elif defined(CONFIG_MCUI_RICH_UI_SLINT)
 /* The rich UI's scan-out buffers (platform_link_frame_buffers()): the R5F
  * points its DSS application plane at whatever DDR address a frame names,
  * so they are this image's own memory.

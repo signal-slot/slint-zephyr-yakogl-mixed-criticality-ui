@@ -4,7 +4,9 @@ Date: Sun, 22 Nov 2026 09:59:16 +0900
 Subject: [PATCH] configs: verdin-imx95: the display to the M7 logical machine
 
 The mixed-criticality UI's safety layer runs on the M7 and owns the
-display: the display controller and its CSRs, the DSI host and PHY, the
+display: the display controller and its CSRs, the LVDS bridge and the LDB
+PLL (the LVDS display on X12: its backlight's pads GPIO_IO06 and
+XSPI1_DATA4), and for the DSI display on X4 the DSI host and PHY, the
 video PLL and the pixel clock, LPI2C2 (the module's I/O expander) and
 LPI2C3 (the DSI connector's bus), and the pads of the bridge's reset
 (XSPI1_DATA6), the backlight (GPIO_IO19) and LPI2C3 (GPIO_IO28/29). The
@@ -20,24 +22,25 @@ The A55 can no longer stop, reset or power off the M7: its secure and
 non-secure agents lose PD_M7, CPU_M7P and LMM_1. The M7 keeps LMM_2
 (it may restart the A55); the A55 keeps the system's own SYS.
 ---
- configs/verdin-imx95.cfg | 88 +++++++++++++++++++++++-----------------
- 1 file changed, 50 insertions(+), 38 deletions(-)
+ configs/verdin-imx95.cfg | 94 ++++++++++++++++++++++------------------
+ 1 file changed, 53 insertions(+), 41 deletions(-)
 
 diff --git a/configs/verdin-imx95.cfg b/configs/verdin-imx95.cfg
-index 88de0c0..9088d01 100755
+index 88de0c0..70458ff 100755
 --- a/configs/verdin-imx95.cfg
 +++ b/configs/verdin-imx95.cfg
-@@ -391,6 +391,9 @@ RTC                       PRIV
+@@ -391,6 +391,10 @@ RTC                       PRIV
  SENSOR_TEMP_ANA           ALL
  SYS                       ALL
  
-+# The display (mixed-criticality UI): the pixel clock
++# The display (mixed-criticality UI): the pixel clock (DSI), the LDB PLL (LVDS)
 +CLOCK_DISP1PIX            ALL
++LDB_PLL                   ALL
 +
  # Resources
  
  M7P                 OWNER  # CPUs must be first
-@@ -415,10 +418,48 @@ TSTMR2              OWNER
+@@ -415,10 +419,50 @@ TSTMR2              OWNER
  V2X_SHE1            OWNER
  WDOG5               OWNER
  
@@ -75,6 +78,7 @@ index 88de0c0..9088d01 100755
 +
  # Pins
  
++PIN_GPIO_IO06       OWNER
  PIN_GPIO_IO14       ACCESS
  PIN_GPIO_IO15       ACCESS
 +PIN_GPIO_IO19       OWNER
@@ -82,11 +86,12 @@ index 88de0c0..9088d01 100755
 +PIN_GPIO_IO29       OWNER
 +PIN_I2C2_SCL        OWNER
 +PIN_I2C2_SDA        OWNER
++PIN_XSPI1_DATA4     OWNER
 +PIN_XSPI1_DATA6     OWNER
  PIN_UART2_RXD       ACCESS
  PIN_UART2_TXD       ACCESS
  
-@@ -427,6 +468,10 @@ PIN_UART2_TXD       ACCESS
+@@ -427,6 +471,10 @@ PIN_UART2_TXD       ACCESS
  M7MIX               DATA, begin=0x020380000, end=0x02047FFFF
  M7MIX               DATA, begin=0x04A060000, end=0x04A09FFFF
  DDR                 EXEC, begin=0x080000000, end=0x089FFFFFF
@@ -97,7 +102,7 @@ index 88de0c0..9088d01 100755
  
  # Faults
  
-@@ -498,9 +543,9 @@ MAILBOX             type=mu, mu=1, test=0
+@@ -498,9 +546,9 @@ MAILBOX             type=mu, mu=1, test=0
  CHANNEL             db=0, xport=smt, rpc=scmi, type=a2p
  CHANNEL             db=1, xport=smt, rpc=scmi, type=p2a_notify
  
@@ -109,7 +114,7 @@ index 88de0c0..9088d01 100755
  PERF_A55            ALL
  PERLPI_CAN1         ALL
  PERLPI_CAN2         ALL
-@@ -522,8 +567,6 @@ PERLPI_LPUART8      ALL
+@@ -522,8 +570,6 @@ PERLPI_LPUART8      ALL
  PERLPI_WDOG3        ALL
  PERLPI_WDOG4        ALL
  SYS                 ALL
@@ -118,7 +123,7 @@ index 88de0c0..9088d01 100755
  
  # Resources
  
-@@ -581,7 +624,6 @@ BRD_SM_SENSOR_TEMP_PF09   ALL
+@@ -581,7 +627,6 @@ BRD_SM_SENSOR_TEMP_PF09   ALL
  BRD_SM_SENSOR_TEMP_PF5301 SET
  BRD_SM_SENSOR_TEMP_PF5302 SET
  BUTTON                    ALL, test
@@ -126,16 +131,17 @@ index 88de0c0..9088d01 100755
  CLOCK_EXT                 ALL
  CLOCK_EXT1                ALL
  CLOCK_EXT2                ALL
-@@ -594,8 +636,6 @@ CLOCK_USBPHYBURUNIN       ALL
+@@ -593,9 +638,6 @@ CLOCK_OUT4                ALL
+ CLOCK_USBPHYBURUNIN       ALL
  CLOCK_VPUDSP              ALL
  HSIO_PLL                  ALL
- LDB_PLL                   ALL
+-LDB_PLL                   ALL
 -LMM_1                     ALL
 -PD_M7                     ALL
  PERF_A55                  ALL
  RTC                       ALL, test
  SENSOR_TEMP_A55           ALL
-@@ -606,7 +646,6 @@ SYS                       NOTIFY
+@@ -606,7 +648,6 @@ SYS                       NOTIFY
  
  ADC                 OWNER
  BLK_CTRL_CAMERAMIX  OWNER
@@ -143,7 +149,7 @@ index 88de0c0..9088d01 100755
  BLK_CTRL_HSIOMIX    OWNER
  BLK_CTRL_NETCMIX    OWNER
  BLK_CTRL_NPUMIX     OWNER
-@@ -624,23 +663,6 @@ CAN_FD2             OWNER
+@@ -624,23 +665,6 @@ CAN_FD2             OWNER
  CAN_FD3             OWNER
  CAN_FD4             OWNER
  CAN_FD5             OWNER
@@ -167,7 +173,7 @@ index 88de0c0..9088d01 100755
  DDR_PM              ACCESS
  EDMA1_MP            OWNER
  EDMA1_CH0           OWNER
-@@ -772,8 +794,6 @@ ISI8                OWNER
+@@ -772,8 +796,6 @@ ISI8                OWNER
  ISP_CPU             OWNER
  ISP_MGR             OWNER, test
  JPEG_DEC            OWNER
@@ -176,7 +182,7 @@ index 88de0c0..9088d01 100755
  LPI2C4              OWNER
  LPI2C5              OWNER
  LPI2C6              OWNER
-@@ -801,11 +821,8 @@ LPUART5             OWNER
+@@ -801,11 +823,8 @@ LPUART5             OWNER
  LPUART6             OWNER
  LPUART7             OWNER
  LPUART8             OWNER, test
@@ -188,7 +194,7 @@ index 88de0c0..9088d01 100755
  MJPEG_DEC1          OWNER
  MJPEG_DEC2          OWNER
  MJPEG_DEC3          OWNER
-@@ -889,7 +906,6 @@ V2X_DEBUG           OWNER
+@@ -889,7 +908,6 @@ V2X_DEBUG           OWNER
  V2X_HSM1            OWNER
  V2X_HSM2            OWNER
  V2X_SHE0            OWNER
@@ -196,7 +202,15 @@ index 88de0c0..9088d01 100755
  VPU                 OWNER, test
  VPU1                OWNER
  VPU2                OWNER
-@@ -956,7 +972,6 @@ PIN_GPIO_IO15        ACCESS
+@@ -943,7 +961,6 @@ PIN_GPIO_IO02        OWNER
+ PIN_GPIO_IO03        OWNER
+ PIN_GPIO_IO04        OWNER
+ PIN_GPIO_IO05        OWNER
+-PIN_GPIO_IO06        OWNER
+ PIN_GPIO_IO07        OWNER
+ PIN_GPIO_IO08        OWNER
+ PIN_GPIO_IO09        OWNER
+@@ -956,7 +973,6 @@ PIN_GPIO_IO15        ACCESS
  PIN_GPIO_IO16        OWNER
  PIN_GPIO_IO17        OWNER
  PIN_GPIO_IO18        OWNER
@@ -204,7 +218,7 @@ index 88de0c0..9088d01 100755
  PIN_GPIO_IO20        OWNER
  PIN_GPIO_IO21        OWNER
  PIN_GPIO_IO22        OWNER
-@@ -965,8 +980,6 @@ PIN_GPIO_IO24        OWNER
+@@ -965,8 +981,6 @@ PIN_GPIO_IO24        OWNER
  PIN_GPIO_IO25        OWNER
  PIN_GPIO_IO26        OWNER
  PIN_GPIO_IO27        OWNER
@@ -213,7 +227,7 @@ index 88de0c0..9088d01 100755
  PIN_GPIO_IO30        OWNER
  PIN_GPIO_IO31        OWNER
  PIN_GPIO_IO32        OWNER
-@@ -975,8 +988,6 @@ PIN_GPIO_IO34        OWNER
+@@ -975,8 +989,6 @@ PIN_GPIO_IO34        OWNER
  PIN_GPIO_IO35        OWNER
  PIN_GPIO_IO36        OWNER
  PIN_GPIO_IO37        OWNER
@@ -222,9 +236,11 @@ index 88de0c0..9088d01 100755
  PIN_PDM_BIT_STREAM0  OWNER
  PIN_PDM_BIT_STREAM1  ACCESS
  PIN_PDM_CLK          OWNER
-@@ -1020,7 +1031,6 @@ PIN_XSPI1_DATA2      OWNER
+@@ -1018,9 +1030,7 @@ PIN_XSPI1_DATA0      OWNER
+ PIN_XSPI1_DATA1      OWNER
+ PIN_XSPI1_DATA2      OWNER
  PIN_XSPI1_DATA3      OWNER
- PIN_XSPI1_DATA4      OWNER
+-PIN_XSPI1_DATA4      OWNER
  PIN_XSPI1_DATA5      OWNER
 -PIN_XSPI1_DATA6      OWNER
  PIN_XSPI1_DATA7      OWNER

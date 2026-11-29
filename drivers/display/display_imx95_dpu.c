@@ -12,7 +12,16 @@
  * (soc/nxp/imx/imx9/imx95/m7/soc.c); this driver sets the video PLL and the
  * pixel clock for its panel over SCMI, after that code set the EVK's.
  *
- * Not run on a board (2026-11-22).
+ * With the devicetree's "lvds" the stream goes to the SoC's own LVDS
+ * bridge (LDB) instead, for a panel on LVDS channel 0: no DSI host, so this
+ * driver powers the DISPLAY domain and opens the interrupt steering itself,
+ * takes the pixel clock from the LDB PLL (a seventh of it, the display
+ * block's fixed divider), and brings the LDB and LVDS PHY 0 up before the
+ * first frame. The sequence and the words are those yakogl runs on the
+ * Verdin iMX95's A55 for the same panel (its driver/docs/imx95-display.md,
+ * section 4(b'), from hal_nxp's fsl_ldb.c and the board's Linux).
+ *
+ * Not run on a board (2026-11-22; the LVDS route 2026-11-29).
  */
 
 #define DT_DRV_COMPAT mcui_imx95_dpu
@@ -21,6 +30,10 @@
 #include <zephyr/cache.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/firmware/scmi/clk.h>
+#include <zephyr/drivers/firmware/scmi/power.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/dt-bindings/power/imx95_power.h>
+#include <zephyr/sys/sys_io.h>
 #include <zephyr/dt-bindings/clock/imx95_clock.h>
 #include <zephyr/irq.h>
 #include <zephyr/kernel.h>
@@ -46,6 +59,41 @@ LOG_MODULE_REGISTER(imx95_dpu, CONFIG_MCUI_DPU_LOG_LEVEL);
 #define APP_BLEND     kDPU_LayerBlend1
 #define SAFETY_FETCH  kDPU_FetchYuv0
 #define SAFETY_BLEND  kDPU_LayerBlend2
+
+/* The LVDS route's blocks (MIMX9596 headers; Linux's imx95.dtsi): the
+ * display CSR, the pixel interleaver, the LVDS CSR (LDB) and the display
+ * mix's interrupt steering. */
+#define LVDS_ROUTE DT_INST_PROP(0, lvds)
+#define CSR_BASE         0x4B010000U
+#define CSR_CLOCK_CONTROL      0x0U  /* DSIP_CLK0_SEL, bits 1:0 */
+#define CSR_CLK0_SEL_MASK      0x3U
+#define CSR_CLK0_SEL_LDB_DIV7  0x2U
+#define CSR_INTERLEAVER_CONTROL 0x4U /* 0: bypass */
+#define CSR_PIXEL_LINK_CTRL    0x8U
+#define CSR_PL0_ENABLE         BIT(0)
+#define CSR_PL0_VALID          BIT(1)
+#define INTERLEAVER_BASE 0x4B0D0000U
+#define IL_CH0_CTRL            0x0U
+#define IL_CTRL_HSYNC_LOW      BIT(9)
+#define IL_CTRL_VSYNC_LOW      BIT(10)
+#define IL_CH0_SWRST           0x20U
+#define IL_SW_RST              BIT(1)
+#define LDB_BASE         0x4B0C0000U
+#define LDB_PHY_CLOCK_CONTROL  0x0U
+#define LDB_CLOCKS_CH0_DI0     0x14U /* channel 1's serializer and DI1's mapper gated */
+#define LDB_PIXEL_MAPPER       0x4U
+#define LDB_MAPPER_CH0_DI0     0x1U     /* CH0_MODE: enabled, from DI0 */
+#define LDB_MAPPER_CH0_24BIT   BIT(5)   /* SPWG mapping is 0 */
+#define LDB_MAPPER_DI0_VSYNC_LOW BIT(9)
+#define LDB_MAPPER_DI0_HSYNC_LOW BIT(13)
+#define LDB_MAPPER_VSYNC_ADJ   BIT(19)
+#define LDB_LVDS0_CONTROL      0x8U
+#define LDB_PHY_PARKED         0x7U     /* CH0_EN, LVDS_EN ("disable"), BG_EN */
+#define LDB_PHY_ON             0x1075U  /* fsl_ldb.c's final word */
+#define LDB_PHY_RESTART_MS     100
+#define DISPLAY_IRQSTEER_BASE  0x4B0B0000U
+#define DISPLAY_IRQSTEER_CHN_MASK13 (0x4U + 13U * 4U)
+#define DISPLAY_IRQSTEER_DPU   0x10249U /* as Zephyr's SoC code sets it for the DSI */
 
 #define IRQ_LATCH kDPU_Group0ExtDst0ShadowLoadInterrupt
 #define IRQ_FRAME kDPU_Group0DomainBlend0FrameCompleteInterrupt
@@ -360,6 +408,7 @@ static int clock_rate(struct scmi_protocol *proto, uint32_t id, uint64_t hz)
 	return scmi_clock_rate_set(proto, &rate);
 }
 
+#if !LVDS_ROUTE
 /* The video PLL and the pixel clock for this panel, with the D-PHY's PLL
  * bypass on the same PLL, as Toradex's overlay for the 10.1" DSI display
  * sets them (VIDEOPLL1 / 6 = DISP1PIX exactly). The SoC code set the EVK's
@@ -382,6 +431,86 @@ static int clocks_init(const struct dpu_config *cfg)
 			      (uint64_t)cfg->video_pll_mhz * 1000000U);
 	return rc;
 }
+#endif /* !LVDS_ROUTE */
+
+#if LVDS_ROUTE
+static int clock_on(struct scmi_protocol *proto, uint32_t id)
+{
+	struct scmi_clock_config cfg = {.clk_id = id, .attributes = 1};
+
+	return scmi_clock_config_set(proto, &cfg);
+}
+
+/* The LVDS route's power, clocks and routing: the DISPLAY domain on, the
+ * LDB PLL at seven times the pixel clock (the LVDS serial clock) from a VCO
+ * six times that, the display engine's clock from the PLL's seventh, the
+ * interleaver in bypass with channel 0 reset and told the syncs' polarities
+ * (active low, as the DPU is set to send them). */
+static int lvds_route_init(const struct dpu_config *cfg)
+{
+	const struct device *clk = DEVICE_DT_GET(DT_NODELABEL(scmi_clk));
+	struct scmi_protocol *proto = clk->data;
+	struct scmi_power_state_config pwr = {
+		.domain_id = IMX95_PD_DISPLAY,
+		.power_state = SCMI_POWER_STATE_GENERIC_ON,
+	};
+	const uint64_t pll_hz = (uint64_t)cfg->pixel_clock_hz * 7U;
+	uint32_t state = SCMI_POWER_STATE_GENERIC_OFF;
+	int rc = scmi_power_state_set(&pwr);
+
+	for (int i = 0; rc == 0 && state != SCMI_POWER_STATE_GENERIC_ON; i++) {
+		rc = scmi_power_state_get(IMX95_PD_DISPLAY, &state);
+		if (rc == 0 && i == 1000) {
+			rc = -ETIMEDOUT;
+		}
+	}
+	if (rc != 0) {
+		LOG_ERR("DISPLAY power domain refused or not on (%d)", rc);
+		return rc;
+	}
+	sys_write32(DISPLAY_IRQSTEER_DPU, DISPLAY_IRQSTEER_BASE + DISPLAY_IRQSTEER_CHN_MASK13);
+
+	rc = clock_rate(proto, IMX95_CLK_LDBPLL_VCO, pll_hz * 6U);
+	rc = rc ?: clock_on(proto, IMX95_CLK_LDBPLL_VCO);
+	rc = rc ?: clock_rate(proto, IMX95_CLK_LDBPLL, pll_hz);
+	rc = rc ?: clock_on(proto, IMX95_CLK_LDBPLL);
+	if (rc != 0) {
+		return rc;
+	}
+	sys_write32((sys_read32(CSR_BASE + CSR_CLOCK_CONTROL) & ~CSR_CLK0_SEL_MASK) |
+			    CSR_CLK0_SEL_LDB_DIV7, CSR_BASE + CSR_CLOCK_CONTROL);
+	sys_write32(0, CSR_BASE + CSR_INTERLEAVER_CONTROL);
+	sys_write32(IL_SW_RST, INTERLEAVER_BASE + IL_CH0_SWRST);
+	k_busy_wait(10);
+	sys_write32(0, INTERLEAVER_BASE + IL_CH0_SWRST);
+	sys_write32(IL_CTRL_HSYNC_LOW | IL_CTRL_VSYNC_LOW, INTERLEAVER_BASE + IL_CH0_CTRL);
+	return 0;
+}
+
+/* The pixel link and the LDB, once the DPU is configured and before its
+ * first frame: pixel link 0 valid, then enabled; the PHY's clocks, the
+ * mapper (channel 0 from DI0, 24 bit SPWG, both syncs active low), LVDS
+ * PHY 0 parked for 100 ms and then on (fsl_ldb.c's order). */
+static void lvds_link_up(void)
+{
+	sys_write32(sys_read32(CSR_BASE + CSR_PIXEL_LINK_CTRL) | CSR_PL0_VALID,
+		    CSR_BASE + CSR_PIXEL_LINK_CTRL);
+	sys_write32(sys_read32(CSR_BASE + CSR_PIXEL_LINK_CTRL) | CSR_PL0_ENABLE,
+		    CSR_BASE + CSR_PIXEL_LINK_CTRL);
+	sys_write32(LDB_CLOCKS_CH0_DI0, LDB_BASE + LDB_PHY_CLOCK_CONTROL);
+	sys_write32(LDB_MAPPER_CH0_DI0 | LDB_MAPPER_CH0_24BIT | LDB_MAPPER_DI0_VSYNC_LOW |
+			    LDB_MAPPER_DI0_HSYNC_LOW | LDB_MAPPER_VSYNC_ADJ,
+		    LDB_BASE + LDB_PIXEL_MAPPER);
+	sys_write32(LDB_PHY_PARKED, LDB_BASE + LDB_LVDS0_CONTROL);
+	k_msleep(LDB_PHY_RESTART_MS);
+	sys_write32(LDB_PHY_ON, LDB_BASE + LDB_LVDS0_CONTROL);
+	LOG_INF("LDB %08x %08x %08x, display CSR %08x %08x %08x",
+		sys_read32(LDB_BASE + LDB_PHY_CLOCK_CONTROL), sys_read32(LDB_BASE + LDB_PIXEL_MAPPER),
+		sys_read32(LDB_BASE + LDB_LVDS0_CONTROL), sys_read32(CSR_BASE + CSR_CLOCK_CONTROL),
+		sys_read32(CSR_BASE + CSR_INTERLEAVER_CONTROL),
+		sys_read32(CSR_BASE + CSR_PIXEL_LINK_CTRL));
+}
+#endif /* LVDS_ROUTE */
 
 static int dpu_init(const struct device *dev)
 {
@@ -394,7 +523,7 @@ static int dpu_init(const struct device *dev)
 	dpu_src_buffer_config_t sb;
 	dpu_display_timing_config_t timing;
 	dpu_display_config_t display;
-	int rc = clocks_init(cfg);
+	int rc = COND_CODE_1(LVDS_ROUTE, (lvds_route_init(cfg)), (clocks_init(cfg)));
 
 	if (rc != 0) {
 		LOG_ERR("video PLL or pixel clock refused by the System Manager (%d)", rc);
@@ -485,6 +614,9 @@ static int dpu_init(const struct device *dev)
 	display.primAreaStartY = 1;
 	DPU_SetDisplayConfig(base, 0, &display);
 	DPU_TriggerDisplayShadowLoad(base, 0);
+#if LVDS_ROUTE
+	lvds_link_up();
+#endif
 
 	cfg->irq_config();
 	LOG_INF("DPU %ux%u, pixel clock %u Hz; safety buffers %p %p", PANEL_W, PANEL_H,
@@ -498,8 +630,8 @@ static const struct dpu_config dpu_config0 = {
 	.base = (DISPLAY_SEERIS_Type *)DT_INST_REG_ADDR(0),
 	.irq_config = dpu_irq_config,
 	.pixel_clock_hz = DT_PROP(TIMINGS, clock_frequency),
-	.video_pll_vco_mhz = DT_INST_PROP(0, video_pll_vco_mhz),
-	.video_pll_mhz = DT_INST_PROP(0, video_pll_mhz),
+	.video_pll_vco_mhz = DT_INST_PROP_OR(0, video_pll_vco_mhz, 0),
+	.video_pll_mhz = DT_INST_PROP_OR(0, video_pll_mhz, 0),
 	.app_window_base = COND_CODE_1(DT_INST_NODE_HAS_PROP(0, app_window),
 				       (DT_INST_PROP_BY_IDX(0, app_window, 0)), (0)),
 	.app_window_size = COND_CODE_1(DT_INST_NODE_HAS_PROP(0, app_window),
@@ -516,6 +648,15 @@ static void dpu_irq_config(void)
 	irq_enable(DT_INST_IRQN(0));
 }
 
-BUILD_ASSERT((uint64_t)DT_INST_PROP(0, video_pll_mhz) * 1000000U %
+#if LVDS_ROUTE
+/* The PLL's VCO, 42 times the pixel clock, inside its 2.52 to 4.992 GHz. */
+BUILD_ASSERT((uint64_t)DT_PROP(TIMINGS, clock_frequency) * 42U >= 2520000000ULL &&
+		     (uint64_t)DT_PROP(TIMINGS, clock_frequency) * 42U <= 4992000000ULL,
+	     "the LDB PLL's VCO reaches 42 times the pixel clock");
+#else
+BUILD_ASSERT(DT_INST_NODE_HAS_PROP(0, video_pll_mhz) && DT_INST_NODE_HAS_PROP(0, video_pll_vco_mhz),
+	     "the DSI route needs the video PLL's rates");
+BUILD_ASSERT((uint64_t)DT_INST_PROP_OR(0, video_pll_mhz, 0) * 1000000U %
 		     DT_PROP(TIMINGS, clock_frequency) == 0U,
 	     "the pixel clock divides the video PLL exactly");
+#endif

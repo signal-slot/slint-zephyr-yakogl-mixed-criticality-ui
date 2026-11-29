@@ -55,6 +55,16 @@ LOG_MODULE_REGISTER(fw_display, CONFIG_MCUI_FW_LOG_LEVEL);
 
 /* the panel whose backlight this core switches, if the board has one */
 static const struct device *panel = DEVICE_DT_GET_ANY(mcui_sn65dsi83_lvds_panel);
+/* or lines of the display controller's node that light it (the i.MX 95's
+ * LVDS panel: its enable and its PWM pin, mcui,imx95-dpu.yaml) */
+#define BACKLIGHT_GPIOS DT_NODE_HAS_PROP(DT_CHOSEN(zephyr_display), backlight_gpios)
+#if BACKLIGHT_GPIOS
+#include <zephyr/drivers/gpio.h>
+static const struct gpio_dt_spec backlight_lines[] = {
+	DT_FOREACH_PROP_ELEM_SEP(DT_CHOSEN(zephyr_display), backlight_gpios, GPIO_DT_SPEC_GET_BY_IDX,
+				 (,))
+};
+#endif
 static K_SEM_DEFINE(vsync_sem, 0, 1); /* given by the backend at every vsync */
 
 static uint32_t *layer;
@@ -128,6 +138,11 @@ static void backlight_on(void)
 	if (panel != NULL) {
 		(void)panel_sn65dsi83_backlight(panel, true);
 	}
+#if BACKLIGHT_GPIOS
+	ARRAY_FOR_EACH(backlight_lines, i) {
+		(void)gpio_pin_set_dt(&backlight_lines[i], 1);
+	}
+#endif
 	t_backlight_ms = k_uptime_get_32();
 }
 
@@ -341,6 +356,16 @@ int fw_display_init(void)
 	const ce_backend_ops *ops;
 	void *backend;
 	int rc = fw_dpy_init(&vsync_sem, &ops, &backend);
+
+#if BACKLIGHT_GPIOS
+	/* dark until the first lit picture */
+	ARRAY_FOR_EACH(backlight_lines, i) {
+		if (!gpio_is_ready_dt(&backlight_lines[i]) ||
+		    gpio_pin_configure_dt(&backlight_lines[i], GPIO_OUTPUT_INACTIVE) != 0) {
+			LOG_ERR("backlight line %u is not usable", (unsigned int)i);
+		}
+	}
+#endif
 
 	if (rc != 0) {
 		LOG_ERR("display not ready: safety layer will not be shown");

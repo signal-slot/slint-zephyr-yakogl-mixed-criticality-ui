@@ -1,11 +1,13 @@
 # Verdin iMX95 の M7 の表示
 
-2026-11-22 時点で、ここに書いたものは実機で一度も動かしていない。
+2026-11-29 時点で、M7 の側は実機で一度も動かしていない。
 ホストでビルドが通ることまでを確かめた。
 時間は測っていないので、時間の数字は書かない。
+A55 だけでリッチ UI を出す構成（`supervisor/imx95_a55only.conf`、M7 も安全層もなし）は、2026-11-29 に実機で動いた。
 
-対象は、Mallow キャリアの X4（MIPI DSI）につないだ Toradex Capacitive Touch Display 10.1" DSI である。
-表示の事実と出典は、yakogl の `driver/docs/imx95-display.md` の 4(b) にまとめてある。
+対象は、Mallow キャリアの X12（SoC の LVDS 出力）につないだ Toradex Capacitive Touch Display 10.1" LVDS である。
+2026-11-29 までは X4（MIPI DSI）の 10.1" DSI ディスプレイを対象にしていた。DPU ドライバーにはその経路も残してある（devicetree に `lvds` を書かなければ DSI）。
+表示の事実と出典は、yakogl の `driver/docs/imx95-display.md` の 4(b')（LVDS）と 4(b)（DSI）にまとめてある。yakogl は同じパネルを A55 から動かしており、ここで使う値はそれと同じである。
 ここでは、それを M7 から動かすためにこのリポジトリが足したものと、実機で確かめることを書く。
 
 ## 構成
@@ -14,8 +16,8 @@
 | --- | --- | --- |
 | ボード | `boards/toradex/verdin_imx95/verdin_imx95_mimx9596_m7_ddr.dts` | ターゲット `verdin_imx95/mimx9596/m7/ddr`。イメージを DDR（0x80000000 から 64 MiB）に置き、表示の経路を有効にする |
 | 表示コントローラー | `drivers/display/display_imx95_dpu.c`、`include/mcui/imx95_dpu.h` | DPU の display engine 0。2 枚のプレーンと、コミットとラッチの数え方は AM62P の DSS ドライバーと同じ |
-| DSI ホスト | Zephyr の `nxp,mipi-dsi-dwc`（`dsi_nxp_dwc.c`） | そのまま使う |
-| ブリッジとパネル | `drivers/display/panel_sn65dsi83_lvds.c` | AM62P と同じドライバー。ピンとモードだけが違う |
+| LVDS ブリッジ（LDB） | `drivers/display/display_imx95_dpu.c` の中（`lvds`） | SoC 内蔵。チャンネル 0、24 ビット、SPWG。I2C も外付けのブリッジもない |
+| バックライト | DPU のノードの `backlight-gpios`、`platform/fw/src/display_hw.c` | 有効化の線（GPIO5_IO04）と、PWM の線（GPIO2_IO06 を low に固定＝最大輝度）。最初の絵と同時に点ける |
 | A55 とのリンク | `platform/fw/src/link_ipm.c`（`MCUI_FW_LINK_MBOX`）、`dts/bindings/mailbox/mcui,link-mbox.yaml` | 共有メモリのリングは AM62P と同じ。ドアベルは MU7 |
 | ファームウェアの窓口 | `platform/fw/src/display_port_imx95.c` | `display_port.h` の i.MX 95 版。合成エンジンのバックエンドは AM62P と共通の `ce_twoplane.c` |
 
@@ -50,6 +52,30 @@ DPU では、ExtDst0 の sync trigger を立てると、次のフレームの頭
 合成エンジンのバックエンド（`ce_twoplane.c`）は、AM62P と同じ判定で、この 2 つの数からラッチを報告する。
 
 ## クロックと電源
+
+### LVDS（X12）
+
+DSI ホストがないので、Zephyr の SoC コードは表示について何もしない。
+DPU ドライバーが、初期化（POST_KERNEL）で次を順に行う。yakogl が A55 から行う順序と同じである。
+
+1. SCMI で DISPLAY の電源ドメインを入れ、表示の割り込みの振り分け（irqsteer）で DPU の割り込みを通す。
+2. SCMI で LDB PLL を設定して入れる。ピクセルクロックは LDB PLL の 1/7（表示ブロックの固定の分周）である。
+3. 表示の CSR で、display engine 0 のクロックを「LDB PLL の 1/7」にする。インターリーバーはバイパスにし、チャンネル 0 をリセットして同期信号の極性（負極性）を伝える。
+4. DPU を設定する（2 枚のプレーン、タイミング）。
+5. ピクセルリンク 0 を有効にし、LDB を設定する（クロックのゲート、ピクセルマッパー、LVDS PHY 0 を 100 ms 止めてから入れる）。
+6. FrameGen0 は、ファームウェアが出力を始めるときに動かす（`imx95_dpu_output_enable`）。
+
+| 項目 | 値 |
+| --- | --- |
+| モード | 1280x800、水平 60 / 40 / 60、垂直 7 / 9 / 7（フロントポーチ / 同期 / バックポーチ）、同期は負極性 |
+| ピクセルクロック | 71.1 MHz |
+| LDBPLL | 497.7 MHz（ピクセルクロックの 7 倍。LVDS のシリアルクロック） |
+| LDBPLL_VCO | 2986.2 MHz（LDBPLL の 6 倍） |
+| LDB の語 | クロック 0x14、マッパー 0x00082221、PHY 0 は 0x7 のあと 0x1075 |
+
+ブランキングの内訳は、yakogl のノートが「ボードの Linux のレジスターから読んだもので、Toradex のオーバーレイでは確かめていない」としている値である。
+
+### DSI（X4）
 
 DSI ホストを有効にすると、Zephyr の SoC コード（`soc/nxp/imx/imx9/imx95/m7/soc.c`、PRE_KERNEL_2）が次を行う。
 
@@ -94,11 +120,11 @@ A55 が止まると、M7 の 2 回目の送信が戻らなくなり、安全層�
 A55 の側は、Supervisor の `supervisor/core/link_ipm.c` が同じリングを持つ。
 ドアベルは `MCUI_LINK_DOORBELL_MBOX` で MU7 の A 側を鳴らす。
 MU7 の A 側のノードと共有メモリは `supervisor/boards/verdin_imx95_mimx9596_a55.overlay` に書いた（Zephyr の MIMX95 の A55 の devicetree に MU7 はない）。
-2026-11-22 時点で、Supervisor 自身のソースは verdin_imx95 の A55 向けにエラーも警告もなくコンパイルできる。
-ただし、イメージはリンクまで進まない。
-yakogl の PR #9043 のボードでは、`YAKOGL_VERDIN_IMX95` が Rust のドライバーと `yd_zephyr.c` を必ずビルドする。一方で、`yd_zephyr.c` が使うログモジュールは、GPU、表示、記録のどれかを有効にしたときにしか定義されない。
-yakogl の GPU を使わないこの Supervisor では、そのためにコンパイルが止まる。
-これは yakogl の側で直す。
+リッチ UI を Mali で描く Supervisor（`-DEXTRA_CONF_FILE="richui.conf;imx95_m7.conf"`）は、2026-11-29 に verdin_imx95 の A55 向けにビルドが通った（yakogl main 490e538f）。
+描画先のバッファは、Mali のカーブアウトの末尾（`CONFIG_YAKOGL_MALI_WINDOW_BYTES`）から 4 枚を切り出す（`core/link_ipm.c`）。yakogl の Mali のバックエンドは、自分のカーブアウトにしか描けないからである。カーブアウトは Supervisor のメモリの中にあるので、M7 の DPU から読める。
+yakogl の GPU を使わない Supervisor は、yakogl の側の問題（`YAKOGL_VERDIN_IMX95` が Rust のドライバーを必ずビルドする）でリンクできない。同じ問題で、M7 のファームウェアは yakogl main のままでは構成の段階で止まる（`libyakogl_drivers.a is built for aarch64 only`）。2026-11-29 のビルドは、yakogl の `driver/zephyr/lib/board/verdin_imx95/Kconfig` の `def_bool BOARD_VERDIN_IMX95` に `&& ARM64` を足した手元のコピーで通した。yakogl の側で直す（yakogl の issue #18086）。
+
+M7 のコンソール（UART_4）は、Mallow ではピンヘッダーにしか出ていない。`platform/fw/bringup-imx95.conf` を足すと、M7 のログは共有の窓の 0x84200000（64 KiB）に書かれ、A55 の U-Boot から `md.b 0x84200000` で読める。
 
 A55 の絵は、Supervisor のメモリにあるまま、DPU が読む（上の「System Manager の設定」）。
 Supervisor が描く大きさは、このボードでは 1280x800 である（Kconfig の `MCUI_PANEL` の既定値）。
@@ -113,10 +139,11 @@ Toradex の SM の設定（`imx-sm-toradex` の `configs/verdin-imx95.cfg`）で
 | 表示コントローラー | `DC`、`DC0`、`DC1`、`DC_*` のすべて | DISPLAY と CAMERA の電源ドメイン、`PERF_DISP`。`DC` の範囲には irqsteer（0x4B0B0000）と DSI の master CSR（0x4AD10000）も入る |
 | 表示の CSR | `BLK_CTRL_DISPLAYMIX` | ピクセルリンクの設定（0x4B010000） |
 | DSI | `MIPI_DSI`、`MIPI_PHY` | MIPI PHY の 4 つのクロック |
-| LVDS | `LVDS` | A55 を表示のミックスから外すため |
-| クロック | `VIDEO_PLL1` の資源、`CLOCK_DISP1PIX` の API | ビデオ PLL とその VCO、ピクセルクロック |
+| LVDS | `LVDS` | LDB と LVDS PHY |
+| クロック | `LDB_PLL` の API（LVDS）。`VIDEO_PLL1` の資源と `CLOCK_DISP1PIX` の API（DSI） | LDB PLL とその VCO。ビデオ PLL とその VCO、ピクセルクロック |
 | I2C | `LPI2C2`、`LPI2C3` | それぞれのクロック、LPI2C3 の daisy |
-| パッド | `GPIO_IO19`（バックライト）、`XSPI1_DATA6`（リセット）、`GPIO_IO28`/`IO29`（LPI2C3）、`I2C2_SCL`/`SDA` | |
+| パッド（LVDS） | `GPIO_IO06`（バックライトの PWM）、`XSPI1_DATA4`（バックライトの有効化） | |
+| パッド（DSI） | `GPIO_IO19`（バックライト）、`XSPI1_DATA6`（リセット）、`GPIO_IO28`/`IO29`（LPI2C3）、`I2C2_SCL`/`SDA` | |
 | GPIO | `GPIO2`、`GPIO5` は `ACCESS` | A55 が持ったまま、M7 からも触れる |
 
 資源の範囲（どの資源にどのアドレスと電源ドメインとクロックが付くか）は、SM の `devices/MIMX95/configtool/` の定義で確かめた。

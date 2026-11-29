@@ -16,16 +16,29 @@ properties:
     required: true
   interrupts:
     required: true
+  lvds:
+    type: boolean
+    description: |
+      The stream goes to the SoC's LVDS bridge (LDB), channel 0, for a
+      single-channel 24-bit SPWG panel, instead of the DSI host. The pixel
+      clock is then a seventh of the LDB PLL, which the driver sets to seven
+      times display-timings' clock-frequency; the video PLL properties are
+      not used. The driver powers the DISPLAY domain itself.
   video-pll-vco-mhz:
     type: int
-    required: true
-    description: VIDEOPLL1_VCO, set over SCMI
+    description: VIDEOPLL1_VCO, set over SCMI (the DSI route; required there)
   video-pll-mhz:
     type: int
-    required: true
     description: |
       VIDEOPLL1, the parent of DISP1PIX and of the D-PHY's PLL bypass. The
       pixel clock (display-timings clock-frequency) must divide it exactly.
+      The DSI route; required there.
+  backlight-gpios:
+    type: phandle-array
+    description: |
+      Lines that light the panel when all are active (an enable, a PWM pin
+      held at full duty). The firmware switches them with the first lit
+      picture (platform/fw/src/display_hw.c); they are inactive until then.
   app-window:
     type: array
     description: |

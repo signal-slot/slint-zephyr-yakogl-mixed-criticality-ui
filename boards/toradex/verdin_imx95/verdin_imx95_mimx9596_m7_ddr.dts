@@ -4,26 +4,33 @@
  * SPDX-FileCopyrightText: 2026 Signal Slot Inc.
  *
  * Toradex Verdin iMX95, Cortex-M7, the image in DDR: the safety layer's
- * firmware with the display. The Mallow carrier's X4 connector with the
- * Toradex Capacitive Touch Display 10.1" DSI (an SN65DSI83 bridge and a
- * Riverdi RVT101HVDNWC00-B LVDS panel). The display's facts and sources are
- * in yakogl's driver/docs/imx95-display.md, section 4(b); the ones used here:
+ * firmware with the display. The Mallow carrier's X12 connector, the SoC's
+ * own LVDS output, with the Toradex Capacitive Touch Display 10.1" LVDS.
+ * The display's facts and sources are in yakogl's
+ * driver/docs/imx95-display.md, section 4(b'), which runs the same panel
+ * from the A55; the ones used here:
  *
- * - Mode (Toradex's overlay imx95-verdin-panel-cap-touch-10inch-dsi.dtso):
- *   1280x800, 70 MHz; H front porch 36, sync 24, back porch 64; V 8, 8, 24;
- *   syncs active low. Four DSI lanes, RGB888, burst: 420 Mbit/s a lane.
- * - Clocks: VIDEOPLL1_VCO 3360 MHz, VIDEOPLL1 420 MHz, DISP1PIX 70 MHz.
- * - SN65DSI83 at 0x2c and the ILI2132 touch controller at 0x41 on LPI2C3
- *   (Verdin I2C_2_DSI). The bridge's enable, GPIO_10_DSI, is line 3 of the
- *   module's PCAL6416A I/O expander at 0x20 on LPI2C2 (the on-module
- *   CTRL_I2C). DSI_RESET_CON# (GPIO5_IO06) resets the display board.
- *   PWM_3_DSI (GPIO2_IO19, TPM6 channel 2 in Linux) is the backlight.
+ * - Mode: 1280x800, 71.1 MHz; H front porch 60, sync 40, back porch 60;
+ *   V 7, 9, 7; syncs active low (59.99 Hz). yakogl's note marks the split
+ *   of each blanking as read from the board's Linux, not from the overlay.
+ * - Clocks: the LDB PLL at 497.7 MHz (seven times the pixel clock) from a
+ *   2986.2 MHz VCO; the display engine takes the PLL's seventh.
+ * - LVDS channel 0, 24 bit, SPWG mapping.
+ * - The backlight: its enable is GPIO5_IO04 (pad XSPI1_DATA4), active high;
+ *   its PWM is TPM5 channel 0 on pad GPIO_IO06, low-true in Linux. Here
+ *   the pad is GPIO2_IO06 held low: full brightness, switched, not dimmed
+ *   (as the AM62P's).
+ * - The touch controller is not wired here yet.
+ *
+ * The X4 DSI display (an SN65DSI83 bridge on LPI2C3, the bridge's enable
+ * on the module's I/O expander on LPI2C2) was this file's target until
+ * 2026-11-29; the DPU driver keeps that route (without "lvds").
  *
  * Every peripheral, pad and the DDR window used here has to be the M7's
  * logical machine's in the System Manager's configuration (Toradex's gives
  * the display to the A55's); that is the boot image's part.
  *
- * Not run on a board (2026-11-22).
+ * Not run on a board (2026-11-29).
  */
 
 /dts-v1/;
@@ -43,8 +50,8 @@
 		zephyr,sram = &ddr;
 		/delete-property/ zephyr,flash;
 		zephyr,display = &dpu;
-		zephyr,touch = &touch;
 		zephyr,ipc_shm = &link_shm;
+		zephyr,ram-console = &ram_console;
 	};
 
 	/* The start of the window NXP's System Manager configuration gives the
@@ -63,6 +70,17 @@
 		compatible = "zephyr,memory-region", "mmio-sram";
 		reg = <0x84000000 DT_SIZE_M(2)>;
 		zephyr,memory-region = "LINK_SHM";
+		zephyr,memory-attr = <( DT_MEM_ARM(ATTR_MPU_RAM_NOCACHE) )>;
+	};
+
+	/* The console's text for a reader on the A55 (CONFIG_RAM_CONSOLE,
+	 * platform/fw/bringup-imx95.conf), in the same shared window after
+	 * the link's rings: U-Boot's `md.b 0x84200000` shows it. The Mallow
+	 * has this core's UART (UART_4) only on a pin header. */
+	ram_console: memory@84200000 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x84200000 DT_SIZE_K(64)>;
+		zephyr,memory-region = "RAM_CONSOLE";
 		zephyr,memory-attr = <( DT_MEM_ARM(ATTR_MPU_RAM_NOCACHE) )>;
 	};
 
@@ -86,27 +104,26 @@
 	height = <800>;
 	/* the safety plane's pixels; the panel link is RGB888 */
 	pixel-format = <PANEL_PIXEL_FORMAT_ARGB_8888>;
-	video-pll-vco-mhz = <3360>;
-	video-pll-mhz = <420>;
+	lvds;
 	/* The A55's frames: the Supervisor's memory (yakogl's verdin_imx95 A55
 	 * board, 0xD0000000, 256 MiB), which the System Manager's
 	 * configuration lets this core's domain read (boot-imx95/patches). */
 	app-window = <0xd0000000 0x10000000>;
+	/* the PWM pin held at full duty (low-true), and the enable */
+	backlight-gpios = <&gpio2 6 GPIO_ACTIVE_LOW>, <&gpio5 4 GPIO_ACTIVE_HIGH>;
 	status = "okay";
 
-	/* The stream from the DPU to the DSI host. The host takes its sync
-	 * polarities as active low whatever the panel's (Zephyr's
-	 * dsi_nxp_dwc.c), so these are those; the bridge converts for the
-	 * panel (its own node's polarities). */
+	/* The stream from the DPU to the LDB; the LDB's mapper and the
+	 * interleaver are told the same polarities (display_imx95_dpu.c). */
 	display-timings {
 		compatible = "zephyr,panel-timing";
-		clock-frequency = <70000000>;
-		hfront-porch = <36>;
-		hsync-len = <24>;
-		hback-porch = <64>;
-		vfront-porch = <8>;
-		vsync-len = <8>;
-		vback-porch = <24>;
+		clock-frequency = <71100000>;
+		hfront-porch = <60>;
+		hsync-len = <40>;
+		hback-porch = <60>;
+		vfront-porch = <7>;
+		vsync-len = <9>;
+		vback-porch = <7>;
 		hsync-active = <0>;
 		vsync-active = <0>;
 		de-active = <1>;
@@ -114,81 +131,16 @@
 	};
 };
 
-&mipi_dsi {
-	nxp,dc = <&dpu>;
-	dpi-color-coding = "24-bit";
-	dpi-video-mode = "burst";
-	dphy-ref-frequency = <24000000>;
-	/* 70 MHz x 24 bit / 4 lanes, no margin, as Linux takes it */
-	data-rate-clock = <420000000>;
-	status = "okay";
-};
-
 &gpio2 {
-	/* only pin 19, PWM_3_DSI, is this core's */
-	gpio-reserved-ranges = <0 19>, <20 12>;
-	pinmux = <&iomuxc_gpio_io19_gpio_io_bit_gpio2_io_bit19>;
+	/* only pin 6, the backlight's PWM pad, is this core's */
+	gpio-reserved-ranges = <0 6>, <7 25>;
+	pinmux = <&iomuxc_gpio_io06_gpio_io_bit_gpio2_io_bit6>;
 	status = "okay";
 };
 
 &gpio5 {
-	/* only pin 6, DSI_RESET_CON#, is this core's */
-	gpio-reserved-ranges = <0 6>, <7 25>;
-	pinmux = <&iomuxc_xspi1_data6_gpio_io_bit_gpio5_io_bit6>;
+	/* only pin 4, the backlight's enable, is this core's */
+	gpio-reserved-ranges = <0 4>, <5 27>;
+	pinmux = <&iomuxc_xspi1_data4_gpio_io_bit_gpio5_io_bit4>;
 	status = "okay";
-};
-
-&lpi2c2 {
-	clock-frequency = <I2C_BITRATE_FAST>;
-	pinctrl-0 = <&lpi2c2_default>;
-	pinctrl-names = "default";
-	status = "okay";
-
-	/* The module's own expander: its other lines are the USB enables and
-	 * the Ethernet PHY's reset, which keep what the boot left. */
-	som_gpio_expander: gpio@20 {
-		compatible = "nxp,pcal6416";
-		reg = <0x20>;
-		gpio-controller;
-		#gpio-cells = <2>;
-		ngpios = <16>;
-		no-auto-reset;
-		status = "okay";
-	};
-};
-
-&lpi2c3 {
-	clock-frequency = <I2C_BITRATE_STANDARD>;
-	pinctrl-0 = <&lpi2c3_default>;
-	pinctrl-names = "default";
-	status = "okay";
-
-	panel: sn65dsi83@2c {
-		compatible = "mcui,sn65dsi83-lvds-panel";
-		reg = <0x2c>;
-		dsi-host = <&mipi_dsi>;
-		enable-gpios = <&som_gpio_expander 3 GPIO_ACTIVE_HIGH>;  /* GPIO_10_DSI */
-		reset-gpios = <&gpio5 6 GPIO_ACTIVE_LOW>;                /* DSI_RESET_CON# */
-		backlight-gpios = <&gpio2 19 GPIO_ACTIVE_HIGH>;          /* PWM_3_DSI held high */
-		data-lanes = <4>;
-		lvds-24bpp;
-		pixel-clock-hz = <70000000>;
-		width = <1280>;
-		height = <800>;
-		hfront-porch = <36>;
-		hback-porch = <64>;
-		hsync-len = <24>;
-		vfront-porch = <8>;
-		vback-porch = <24>;
-		vsync-len = <8>;
-		hsync-active-low;
-		vsync-active-low;
-	};
-
-	touch: ili2132a@41 {
-		compatible = "ilitek,ili2132a";
-		reg = <0x41>;
-		irq-gpios = <&som_gpio_expander 2 GPIO_ACTIVE_LOW>;     /* GPIO_9_DSI */
-		rst-gpios = <&gpio5 6 GPIO_ACTIVE_LOW>;                 /* DSI_RESET_CON# */
-	};
 };
