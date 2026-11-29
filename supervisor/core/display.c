@@ -14,6 +14,9 @@
 #include <zephyr/logging/log.h>
 #include <string.h>
 #include <zephyr/cache.h>
+#if defined(CONFIG_MCUI_SCANOUT_IMX95)
+#include "scanout_imx95.h"
+#endif
 #if defined(CONFIG_MCUI_DISPLAY_DEVICE)
 #include <zephyr/drivers/display.h>
 #endif
@@ -131,6 +134,10 @@ uint32_t display_hw_seq_shown(void)
 	/* What the M7 wrote back into the frame ring, in the sender's
 	 * numbering (link_ring.c). */
 	return platform_link_ring_seq_shown();
+#elif defined(CONFIG_MCUI_SCANOUT_IMX95)
+	/* This core scans the panel: the frame on it is the last one the DPU
+	 * took (scanout_imx95.c); the buffers of earlier frames are free. */
+	return scanout_imx95_seq_shown();
 #elif defined(CONFIG_MCUI_LINK_NONE)
 	/* The stub link drops every frame: none is ever on a screen, so every
 	 * seq handed over counts as gone and its buffer is free again. */

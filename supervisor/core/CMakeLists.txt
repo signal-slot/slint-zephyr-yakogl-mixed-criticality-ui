@@ -35,6 +35,7 @@ endif()
 target_sources_ifdef(CONFIG_MCUI_LINK_SIM app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/link_sim.c)
 target_sources_ifdef(CONFIG_MCUI_LINK_IPM app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/link_ipm.c)
 target_sources_ifdef(CONFIG_MCUI_LINK_NONE app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/link_none.c)
+target_sources_ifdef(CONFIG_MCUI_SCANOUT_IMX95 app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/scanout_imx95.c)
 # The frame ring to the i.MX8MP's M7: the Zephyr half and the protocol half
 # (the latter also built on the host, tests/link_ring). Both read the M7's
 # memory map from its firmware's own header instead of restating it.

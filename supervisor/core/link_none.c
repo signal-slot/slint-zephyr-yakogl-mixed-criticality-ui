@@ -29,6 +29,9 @@
 #include "supervisor.h"
 #include <zephyr/logging/log.h>
 #include <string.h>
+#if defined(CONFIG_MCUI_SCANOUT_IMX95)
+#include "scanout_imx95.h"
+#endif
 
 LOG_MODULE_REGISTER(plat_none, CONFIG_MCUI_LOG_LEVEL);
 
@@ -47,8 +50,13 @@ void platform_link_send_app_status(const struct cluster_app_status *st)
 
 void platform_link_send_frame(const struct cluster_frame *f)
 {
+#if defined(CONFIG_MCUI_SCANOUT_IMX95)
+	/* this core scans the panel itself (scanout_imx95.c) */
+	scanout_imx95_frame(f);
+#else
 	ARG_UNUSED(f);
 	frames_dropped++;
+#endif
 }
 
 uint32_t platform_link_frames_dropped(void)
@@ -56,7 +64,17 @@ uint32_t platform_link_frames_dropped(void)
 	return frames_dropped;
 }
 
-#if defined(CONFIG_MCUI_RICH_UI_SLINT)
+#if defined(CONFIG_MCUI_RICH_UI_SLINT) && defined(CONFIG_MCUI_SCANOUT_IMX95)
+/* The rich UI's scan-out buffers are in the GPU's window memory, the only
+ * memory yakogl's Mali back end renders into (scanout_imx95.c). */
+int platform_link_frame_buffers(uint32_t width, uint32_t height, uint64_t *pa, unsigned int max)
+{
+	if (width != PLAT_DISPLAY_W || height != PLAT_DISPLAY_H) {
+		return -EINVAL;
+	}
+	return scanout_imx95_buffers(pa, max);
+}
+#elif defined(CONFIG_MCUI_RICH_UI_SLINT)
 /* The rich UI's scan-out buffers (platform_link_frame_buffers()): nothing
  * scans a frame out, so they are this image's own memory, as on the AM62P.
  * Identity-mapped kernel memory, so a buffer's address is its physical
@@ -94,7 +112,13 @@ int platform_link_ecg_read(uint32_t *cursor, struct cluster_ecg_block *out)
 
 int platform_link_init(void)
 {
+#if defined(CONFIG_MCUI_SCANOUT_IMX95)
+	LOG_WRN("platform link: none (stub). Frames go to the panel from this core "
+		"(Verdin iMX95, X12 LVDS); no safety layer, no sensor values, nobody monitors "
+		"the heartbeat");
+#else
 	LOG_WRN("platform link: none (stub). Frames are rendered and dropped; no safety layer, "
 		"no sensor values, nobody monitors the heartbeat");
+#endif
 	return 0;
 }

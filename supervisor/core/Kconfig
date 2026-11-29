@@ -43,11 +43,12 @@ config MCUI_PANEL_NAME
 	  (ui/<panel>/cluster-layout.slint, scripts/gen_layout_slint.py).
 
 config MCUI_GPU_GL
-	def_bool YAKOGL && (YAKOGL_DRV_GPU_PVR || YAKOGL_DRV_GPU_VIVANTE)
+	def_bool YAKOGL && (YAKOGL_DRV_GPU_PVR || YAKOGL_DRV_GPU_VIVANTE || YAKOGL_GPU_MALI)
 	help
 	  The GPU is in the build: YakoGL (the yakogl root module) and one of
 	  the GPU drivers of yakogl's driver/ module, the PowerVR BXS-4-64's
-	  (AM62P) or the Vivante GC7000's (i.MX8MP). The GPU service's GL
+	  (AM62P), the Vivante GC7000's (i.MX8MP) or the Mali's (the Verdin
+	  iMX95's Mali-G310, through yakogl's Mali OSAL and the board's half). The GPU service's GL
 	  backend (core/gpu_gl.c) and the rich UI (core/rich_ui.c) are EGL and
 	  OpenGL ES 2.0 and name no GPU; which one draws is yakogl's choice
 	  YAKOGL_GPU and the board's devicetree.
@@ -216,6 +217,19 @@ config MCUI_LINK_NONE
 	  simulation: MCUI_LINK_SIM is the one that runs the platform core.
 
 endchoice
+
+config MCUI_SCANOUT_IMX95
+	bool "The stub link's frames go to the Verdin iMX95's panel from this core"
+	depends on MCUI_LINK_NONE && YAKOGL_VERDIN_IMX95_DISPLAY
+	help
+	  core/scanout_imx95.c: the Verdin iMX95 without its M7 firmware. The
+	  A55 owns the display (Toradex's System Manager configuration) and
+	  shows the rich UI's frames on the Toradex 10.1" LVDS display on X12
+	  through yakogl's display path; a hidden plane is black. The rich
+	  UI's scan-out buffers come from the Mali carve-out's window memory
+	  (CONFIG_YAKOGL_MALI_WINDOW_BYTES: four buffers and a black one). No
+	  safety layer exists in this configuration. With the M7 the display
+	  is the M7's (docs/imx95-m7-display.md) and the link is MCUI_LINK_IPM.
 
 if MCUI_LINK_RING
 
