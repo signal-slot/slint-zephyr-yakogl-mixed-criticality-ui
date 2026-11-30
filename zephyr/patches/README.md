@@ -64,6 +64,25 @@ ask for `printk` to remain in that case). Built 2026-11-15 for
 `verdin_imx8mp/mimx8ml8/a53/direct`; not run on a board with it yet. Zephyr
 af17c0c8.
 
+## 0003 gicv3: active interrupts are cleared at init
+
+`intc_gicv3.c` disables every interrupt and clears its pending state when it
+initialises the distributor and a redistributor, but leaves the active state
+as it finds it. When the cores are restarted without the GIC, an interrupt
+that was being handled stays active and is never delivered again.
+
+On the Verdin iMX95 the A55's logical machine is restarted that way, beside
+the running M7: the System Manager resets the A55 cores, TF-A (built with
+`SYS_PWR_FULL_CTRL=0`) asks for exactly that on PSCI SYSTEM_RESET. The
+Supervisor's board code calls it from a timer handler, so the timer's PPI was
+active. The restarted Supervisor ran to its first frame and then stood still:
+no delayed thread started, no sleep ended, the watchdog was not fed and reset
+the whole system 60 s later (2026-11-30).
+
+The patch writes GICR_ICACTIVER0 and the distributor's GICD_ICACTIVERn where
+the pending bits are cleared, as Linux's GIC driver does at its init. Zephyr
+af17c0c8.
+
 ## The i.MX8M M7 caches (an earlier 0002, removed)
 
 An earlier patch here turned on the Cortex-M7's caches in

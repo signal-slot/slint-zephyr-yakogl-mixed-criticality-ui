@@ -1,0 +1,26 @@
+diff --git a/drivers/interrupt_controller/intc_gicv3.c b/drivers/interrupt_controller/intc_gicv3.c
+index 59aa6a975f1..c1b31deb62c 100644
+--- a/drivers/interrupt_controller/intc_gicv3.c
++++ b/drivers/interrupt_controller/intc_gicv3.c
+@@ -500,6 +500,11 @@ static void gicv3_cpuif_init(void)
+ 
+ 	/* Clear pending */
+ 	sys_write32(BIT64_MASK(GIC_NUM_INTR_PER_REG), ICPENDR(base, 0));
++	/* Clear active: a warm restart of the cores (the logical machine reset
++	 * without the GIC, e.g. from an interrupt handler) leaves the interrupt
++	 * that was being handled active, and it never fires again.
++	 */
++	sys_write32(BIT64_MASK(GIC_NUM_INTR_PER_REG), base + GIC_DIST_ICACTIVER);
+ 
+ 	/* Configure all SGIs/PPIs as G1S or G1NS depending on Zephyr
+ 	 * is run in EL1S or EL1NS respectively.
+@@ -589,6 +594,9 @@ static void gicv3_dist_init(void)
+ 		sys_write32(BIT64_MASK(GIC_NUM_INTR_PER_REG), ICENABLER(base, idx));
+ 		/* Clear pending */
+ 		sys_write32(BIT64_MASK(GIC_NUM_INTR_PER_REG), ICPENDR(base, idx));
++		/* Clear active (see the SGIs/PPIs) */
++		sys_write32(BIT64_MASK(GIC_NUM_INTR_PER_REG),
++			    base + GIC_DIST_ICACTIVER + idx * 4);
+ 		sys_write32(IGROUPR_VAL, IGROUPR(base, idx));
+ 		sys_write32(BIT64_MASK(GIC_NUM_INTR_PER_REG), IGROUPMODR(base, idx));
+ 	}

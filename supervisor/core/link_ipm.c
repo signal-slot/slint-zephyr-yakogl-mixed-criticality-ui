@@ -252,6 +252,16 @@ int platform_link_init(void)
 	tx_ring = (struct shm_ring *)(base + SHM_A53_TO_R5F_OFFSET);
 	rx_ring = (struct shm_ring *)(base + SHM_R5F_TO_A53_OFFSET);
 	shm_ring_init(tx_ring);
+	/* What the other core queued before this image started is not for it:
+	 * this core restarts beside the running safety core (the Verdin iMX95's
+	 * A55 logical machine). While this core was down that ring filled, and
+	 * a full ring gets no push and so no doorbell: left as found, nothing
+	 * was ever received again (2026-11-30: no vsync, no snapshot after the
+	 * restart, the rich UI stood at its first frames). Only the consumer
+	 * moves the tail. */
+	if (shm_ring_ready(rx_ring)) {
+		rx_ring->tail = rx_ring->head;
+	}
 	k_work_init(&rx_work, rx_work_fn);
 #if defined(CONFIG_MCUI_LINK_DOORBELL_MBOX)
 	if (!device_is_ready(bell_rx.dev) || !device_is_ready(bell_tx.dev)) {

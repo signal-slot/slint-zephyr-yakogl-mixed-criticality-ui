@@ -21,3 +21,10 @@ patches:
     email: tasuku.suzuki@signal-slot.co.jp
     date: 2026-11-15
     upstreamable: true
+  - path: zephyr/0003-gicv3-clear-active-interrupts-at-init.patch
+    sha256sum: 4738c9dae1faa905712bb3b89505071b0db65e10c253c3fde8b42e0bcce71cd3
+    module: zephyr
+    author: Tasuku Suzuki
+    email: tasuku.suzuki@signal-slot.co.jp
+    date: 2026-11-30
+    upstreamable: true
