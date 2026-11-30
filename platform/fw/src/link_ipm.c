@@ -26,7 +26,11 @@ static const struct device *ipm = DEVICE_DT_GET(DT_CHOSEN(zephyr_ipc));
 #endif
 static struct shm_ring *tx_ring = (struct shm_ring *)(SHM_BASE + SHM_R5F_TO_A53_OFFSET);
 static struct shm_ring *rx_ring = (struct shm_ring *)(SHM_BASE + SHM_A53_TO_R5F_OFFSET);
-static struct k_sem doorbell;
+/* Defined, not initialised in fw_link_init(): link_rx_thread starts before
+ * main() and waits on it at once. Zeroed, its wait queue's links are NULL, and
+ * the first wait writes through them to address 0 (the i.MX 95's M7 stops
+ * there with a bus fault from its ITCM; seen 2026-11-30). */
+static K_SEM_DEFINE(doorbell, 0, 1);
 static struct fw_link_stats lstats;
 static int64_t last_hb_ms, last_drain_ms;
 static struct k_spinlock tx_lock; /* ring is single-producer: serialise main, vsync and touch senders */
@@ -76,7 +80,6 @@ static void ipm_cb(const struct device *dev, void *user_data, uint32_t id, volat
 
 int fw_link_init(void)
 {
-	k_sem_init(&doorbell, 0, 1);
 	shm_ring_init(tx_ring);
 #if defined(CONFIG_MCUI_FW_LINK_MBOX)
 	if (!device_is_ready(bell_rx.dev) || !device_is_ready(bell_tx.dev)) {

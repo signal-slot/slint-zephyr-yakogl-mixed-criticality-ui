@@ -19,7 +19,8 @@
 LOG_MODULE_REGISTER(mcui_fw, CONFIG_MCUI_FW_LOG_LEVEL);
 
 static struct plat plat;
-static struct k_mutex plat_lock;
+/* defined, not initialised in main(): the link's thread runs before it */
+static K_MUTEX_DEFINE(plat_lock);
 
 struct plat *fw_plat(void)
 {
@@ -101,7 +102,6 @@ int main(void)
 
 	LOG_INF("Platform Firmware on %s (tick %d ms)", CONFIG_BOARD_TARGET,
 		CONFIG_MCUI_FW_TICK_MS);
-	k_mutex_init(&plat_lock);
 	plat_init(&plat, now);
 	fw_inputs_init();
 	fw_link_init();

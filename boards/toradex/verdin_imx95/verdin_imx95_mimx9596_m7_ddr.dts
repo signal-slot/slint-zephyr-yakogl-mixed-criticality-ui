@@ -30,7 +30,7 @@
  * logical machine's in the System Manager's configuration (Toradex's gives
  * the display to the A55's); that is the boot image's part.
  *
- * Not run on a board (2026-11-29).
+ * Ran on the board 2026-11-30 (docs/imx95-m7-display.md).
  */
 
 /dts-v1/;

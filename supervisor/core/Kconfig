@@ -549,3 +549,20 @@ config MCUI_R5_DDR_IMAGE_SIZE
 	depends on MCUI_R5_DDR_STAGE_ADDR != 0
 
 endif
+
+config MCUI_PEER_RAM_CONSOLE_ADDR
+	hex "Physical address of the other core's RAM console (0: none)"
+	default 0x0
+	depends on MCUI_LINK_IPM
+	help
+	  Bring-up: the safety core's firmware writes its console to a RAM
+	  buffer in the memory both cores share (Zephyr's RAM console,
+	  platform/fw/bringup-imx95.conf). With an address here the Supervisor
+	  prints that text on its own console as it grows, each line after
+	  "[peer] ". The buffer has to start zeroed.
+
+config MCUI_PEER_RAM_CONSOLE_SIZE
+	hex "Size of the other core's RAM console"
+	default 0x10000
+	depends on MCUI_LINK_IPM
+

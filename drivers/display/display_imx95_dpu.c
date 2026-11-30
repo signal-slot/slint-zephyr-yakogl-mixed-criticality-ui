@@ -21,7 +21,8 @@
  * Verdin iMX95's A55 for the same panel (its driver/docs/imx95-display.md,
  * section 4(b'), from hal_nxp's fsl_ldb.c and the board's Linux).
  *
- * Not run on a board (2026-11-22; the LVDS route 2026-11-29).
+ * The LVDS route ran on the board 2026-11-30 (docs/imx95-m7-display.md);
+ * the DSI route has not run on a board.
  */
 
 #define DT_DRV_COMPAT mcui_imx95_dpu
@@ -54,7 +55,9 @@ LOG_MODULE_REGISTER(imx95_dpu, CONFIG_MCUI_DPU_LOG_LEVEL);
 #define TIMINGS DT_INST_CHILD(0, display_timings)
 
 /* The planes. LayerBlend0 does not exist on this DPU: the chain starts at 1. */
-#define APP_FETCH     kDPU_FetchLayer0
+/* A FetchYuv unit, as the safety plane's: with FetchLayer0 the plane stayed
+ * black on the panel (2026-11-30; the cause in that unit was not found). */
+#define APP_FETCH     kDPU_FetchYuv1
 #define APP_SUBLAYER  0U
 #define APP_BLEND     kDPU_LayerBlend1
 #define SAFETY_FETCH  kDPU_FetchYuv0
@@ -272,8 +275,12 @@ static int app_format(uint32_t format, dpu_pixel_format_t *px, uint8_t *bpp)
 		return 0;
 	case IMX95_DPU_FMT_XRGB8888:
 	case IMX95_DPU_FMT_ARGB8888:
-		/* shown opaque either way: the blend takes no alpha from it */
-		*px = kDPU_PixelFormatARGB8888;
+		/* Shown opaque either way. The format is the library's RGB888
+		 * table with 32 bits per pixel: no alpha bits, so the fetch unit
+		 * takes the alpha from the constant colour (0xFF). With the
+		 * ARGB8888 table an XRGB frame, whose X is 0, is transparent in
+		 * the fetch layer: the plane was black on the panel (2026-11-30). */
+		*px = kDPU_PixelFormatRGB888;
 		*bpp = 32;
 		return 0;
 	default:
@@ -552,7 +559,7 @@ static int dpu_init(const struct device *dev)
 
 	/* The application plane over it, opaque; off until a frame comes. */
 	DPU_InitLayerBlend(base, APP_BLEND,
-			   DPU_MAKE_SRC_REG2(kDPU_UnitSrcConstFrame0, kDPU_UnitSrcFetchLayer0));
+			   DPU_MAKE_SRC_REG2(kDPU_UnitSrcConstFrame0, kDPU_UnitSrcFetchYUV1));
 	DPU_LayerBlendGetDefaultConfig(&lb); /* out = sec */
 	DPU_SetLayerBlendConfig(base, APP_BLEND, &lb);
 	DPU_EnableLayerBlend(base, APP_BLEND, false);

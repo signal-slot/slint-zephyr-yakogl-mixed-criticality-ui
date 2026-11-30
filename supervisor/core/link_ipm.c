@@ -350,3 +350,36 @@ void platform_link_get_tx_stats(uint32_t *pushes_failed, uint32_t *kicks_failed)
 	*pushes_failed = push_failures;
 	*kicks_failed = kick_failures;
 }
+
+#if CONFIG_MCUI_PEER_RAM_CONSOLE_ADDR != 0
+/* Bring-up: the other core's RAM console, printed here as it grows. Zephyr's
+ * RAM console writes from the buffer's start and wraps one before its end;
+ * the relay stops at the wrap. */
+static void peer_console_thread(void *a, void *b, void *c)
+{
+	const size_t size = CONFIG_MCUI_PEER_RAM_CONSOLE_SIZE;
+	uint8_t *buf = NULL;
+	size_t pos = 0;
+	bool line_start = true;
+
+	k_mem_map_phys_bare(&buf, CONFIG_MCUI_PEER_RAM_CONSOLE_ADDR, size,
+			    K_MEM_CACHE_NONE | K_MEM_PERM_RW);
+	printk("[peer] console 0x%lx mapped at %p\n",
+	       (unsigned long)CONFIG_MCUI_PEER_RAM_CONSOLE_ADDR, (void *)buf);
+	for (;;) {
+		while (pos < size - 1U && buf[pos] != 0U) {
+			if (line_start) {
+				printk("[peer] ");
+			}
+			printk("%c", buf[pos]);
+			line_start = buf[pos] == '\n';
+			pos++;
+		}
+		k_msleep(200);
+	}
+}
+/* cooperative: the rich UI's threads leave a preemptible one no time */
+K_THREAD_DEFINE(peer_console_tid, 2048, peer_console_thread, NULL, NULL, NULL, K_PRIO_COOP(2), 0,
+		1000);
+#endif
+

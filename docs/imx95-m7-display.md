@@ -1,8 +1,8 @@
 # Verdin iMX95 の M7 の表示
 
-2026-11-29 時点で、M7 の側は実機で一度も動かしていない。
-ホストでビルドが通ることまでを確かめた。
-時間は測っていないので、時間の数字は書かない。
+2026-11-30 に、LVDS の構成が実機で動いた。M7 の安全層と、A55 が Mali で描いたリッチ UI が、1 枚のパネルに重なって出る。
+起動イメージは USB から RAM に読み込んだ（「USB から RAM に読み込む」）。eMMC のブートパーティションには書いていない。
+結果と、まだ確かめていないことは「実機の結果（2026-11-30）」にまとめた。DSI の経路は実機で動かしていない。
 A55 だけでリッチ UI を出す構成（`supervisor/imx95_a55only.conf`、M7 も安全層もなし）は、2026-11-29 に実機で動いた。
 
 対象は、Mallow キャリアの X12（SoC の LVDS 出力）につないだ Toradex Capacitive Touch Display 10.1" LVDS である。
@@ -29,11 +29,13 @@ Rust のターゲットは、Cortex-M7 なので `thumbv7em-none-eabihf` にな�
 
 ```
 ConstFrame0（黒、不透明）─┐
-FetchLayer0 sublayer 0 ───LayerBlend1（アプリ面、不透明）─┐
+FetchYUV1 ────────────────LayerBlend1（アプリ面、不透明）─┐
                           FetchYUV0 ──────────────────────LayerBlend2（安全層、アルファ合成）─ ExtDst0 ─ DomainBlend0 ─ FrameGen0
 ```
 
 - **アプリ面**：A55 の絵（RGB565、XRGB8888、ARGB8888）。消すときは LayerBlend1 を止め、下の黒をそのまま通す。
+  - フェッチ部は FetchYUV1 である。FetchLayer0 では、面を有効にしてもパネルは黒いままだった（2026-11-30。M7 自身のメモリのカラーバーでも同じ。FetchLayer0 の側の原因は調べていない）。
+  - 32 ビットの形式は、アルファのビットを持たない形式として設定する（hal_nxp の RGB888 の表を 32 ビット/画素で使う）。アルファは定数色の 0xFF になる。A55 の XRGB8888 は X が 0 なので、ARGB8888 として読ませない。
 - **安全層**：この M7 の 2 枚の ARGB8888 バッファ（各 4 MB、DDR）。Slint の出力は乗算済みアルファなので、LayerBlend2 は `sec × 1 + prim × (1 − α_sec)` で合成する。
 - **LayerBlend0 は無い**：hal_nxp の `fsl_dpu.h` の i.MX 95 の定義では、LayerBlend は 1 から始まる。
 
@@ -141,9 +143,7 @@ Toradex の SM の設定（`imx-sm-toradex` の `configs/verdin-imx95.cfg`）で
 | DSI | `MIPI_DSI`、`MIPI_PHY` | MIPI PHY の 4 つのクロック |
 | LVDS | `LVDS` | LDB と LVDS PHY |
 | クロック | `LDB_PLL` の API（LVDS）。`VIDEO_PLL1` の資源と `CLOCK_DISP1PIX` の API（DSI） | LDB PLL とその VCO。ビデオ PLL とその VCO、ピクセルクロック |
-| I2C | `LPI2C2`、`LPI2C3` | それぞれのクロック、LPI2C3 の daisy |
 | パッド（LVDS） | `GPIO_IO06`（バックライトの PWM）、`XSPI1_DATA4`（バックライトの有効化） | |
-| パッド（DSI） | `GPIO_IO19`（バックライト）、`XSPI1_DATA6`（リセット）、`GPIO_IO28`/`IO29`（LPI2C3）、`I2C2_SCL`/`SDA` | |
 | GPIO | `GPIO2`、`GPIO5` は `ACCESS` | A55 が持ったまま、M7 からも触れる |
 
 資源の範囲（どの資源にどのアドレスと電源ドメインとクロックが付くか）は、SM の `devices/MIMX95/configtool/` の定義で確かめた。
@@ -161,9 +161,12 @@ GPIO2 と GPIO5 は、M7 と A55 が同じレジスターを触る。
 ピンの出力は set と clear のレジスターで書くので、互いに消し合わない。
 ただし、方向のレジスターは読み書きで変えるので、両方が同時に初期化すると片方の変更が消えうる。
 
-LPI2C2 のエキスパンダーには、表示以外の線（USB の enable、Ethernet PHY のリセット）もある。
-devicetree では `no-auto-reset` にして、起動時の状態を変えないようにした。
-このバスは M7 のものになるので、A55 からはこれらの線を動かせない。
+LPI2C2、LPI2C3 と DSI のパッド（`GPIO_IO19`、`XSPI1_DATA6`、`GPIO_IO28`、`GPIO_IO29`、`I2C2_SCL`、`I2C2_SDA`）は、A55 のままにした。
+2026-11-30 までのパッチは、DSI のブリッジを M7 から設定するためにこれらを M7 に移していた。
+その設定では A55 が起動しなかった。U-Boot の SPL が 1 行も出さず、約 3 秒後に WDOG3 でリセットされた（次の起動で U-Boot が `LM Boot reason: fccu, origin: -1, errid: 19` と出す）。
+SPL の devicetree は、LPI2C2 にあるモジュールの I/O エキスパンダーの線（USB のリカバリーの制御）を起動時に設定する。
+LPI2C2 とそのパッドを A55 に戻すと起動した。
+DSI の経路を M7 から動かすには、ブリッジの I2C をどちらの論理マシンが持つかを決め直す必要がある。
 
 Toradex の設定では、A55 のセキュア側と非セキュア側が、M7 の電源と CPU と論理マシンを操作できた（`PD_M7`、`CPU_M7P`、`LMM_1`）。
 パッチはこれを外した。A55 は M7 を止めることも、リセットすることも、電源を切ることもできない。
@@ -221,22 +224,84 @@ U-Boot の環境は、eMMC のブートパーティション 1 の終わりに�
 環境がすでに保存されているモジュールでは、保存された `bootcmd` が既定より優先される。
 その場合は、U-Boot のプロンプトで `env default bootcmd; saveenv` とすれば既定の値になる。これは実機で確かめる。
 
-`--uboot` の経路で Torizon の Linux を起動しても、Linux は表示、LPI2C2、LPI2C3 を使えない（SM の設定で M7 のものにしたため）。LPI2C2 のエキスパンダーにある USB の enable と Ethernet の PHY のリセットも、Linux からは動かせない。
+`--uboot` の経路で Torizon の Linux を起動しても、Linux は表示を使えない（SM の設定で M7 のものにしたため）。この組み合わせは実機で動かしていない。
 
 ホストでは、空の作業ディレクトリから `fetch.sh` が通り、`build.sh` が 3 つの経路のどれでもイメージを組めることを確かめた（2026-11-22）。Supervisor は yakogl #9043 の問題でまだリンクできないので、最も早い経路は 4 MiB の代わりのファイルで組んだ。
 SM の構成ツールの警告 2 つ（`CLK_LPUART2`）は、Toradex の設定のものである。U-Boot のログの警告は、ホストのコンパイラーでビルドする U-Boot のツールのものと、リンカーが `-z norelro` を無視するというものである。
 `--m7-only` の 2 回のビルドでは、`flash.bin` は SM に埋め込まれたビルドの日時（19 バイト）だけが違った。
 
-## 実機で確かめること
+## USB から RAM に読み込む
 
-上から順に確かめる。
-前の項目が通らなければ、次には進まない。
+eMMC のブートパーティションを書き換えずに、`--uboot` のイメージを動かす手順である。
+モジュールをリカバリーモードにして、Mallow の USB_1（X7）をホストにつなぐ。
+ブート ROM は USB のデバイス（1fc9:015d）として現れる。
+NXP の uuu で、同じ `flash.bin` を 2 段で送る。
 
-1. **SM が M7 を起動すること**：SM のコンソール（LPUART2、M7 と共用）に SM の起動の行が出たあと、Zephyr の起動の行が出るか。出なければ、SM のモニターで論理マシンの状態を見る（ELE、OEI の DRAM のトレーニング、SM の設定の順に疑う）。
-2. **SCMI の拒否がないこと**：DPU ドライバーのクロック設定が失敗すると、`video PLL or pixel clock refused` が出る。
-3. **I2C が動くこと**：パネルドライバーの `bridge id:` の行が出るか。LPI2C2 と LPI2C3 のクロックは、ドライバーが自分では入れない（Zephyr の LPI2C ドライバーはレートを読むだけ）。出なければ、SCMI でクロックが入っているかを確かめる。
-4. **DSI の PLL のロック**：Zephyr の DSI ドライバーは、ロックしなければ `DSI PHY init failed` を出す。yakogl のノートは、D-PHY の値が hal と Linux で違う点を U13〜U16 として挙げている。Zephyr の DSI ドライバーは hal の値を使う。
-5. **ブリッジの PLL のロック**：`SN65DSI83 up:` の行。
-6. **安全層が出ること**：`plat dss` の `vsyncs` が増え、`safety: flips` が増えること。安全層は、A55 の絵が来なければ期限（`MCUI_FW_FIRST_PICTURE_DEADLINE_MS`）のあとで不透明になり、バックライトが点く。
-7. **同期の極性**：DSI ホストは同期信号を負極性として受ける（Zephyr のドライバーで固定）。DPU にもそう出させている（`display-timings` の `hsync-active = <0>`、`vsync-active = <0>`）。絵がずれたり流れたりすれば、ここを疑う。
-8. **プレーンの切り替えのシャドウ**：LayerBlend の enable がシャドウレジスターかどうかは確かめていない。アプリ面の切り替えで 1 フレームだけ乱れが出るなら、ここである。
+```
+uuu_version 1.2.39
+CFG: SDPV: -chip SPL1 -vid 0x1b67 -pid 0x4fff
+SDPS: boot -f flash.bin
+SDPV: delay 1000
+SDPV: write -f flash.bin -skipspl
+SDPV: jump
+SDPV: done
+```
+
+- 1 段目（`SDPS`）で、ROM が最初のコンテナー（ELE、OEI、SM、M7、SPL）を読む。SM が M7 を起動し、SPL が動く。
+- SPL は Toradex の USB のデバイス（1b67:4fff）として現れ直す。uuu はこの ID を既定では知らないので、`CFG` の行が要る。
+- 2 段目（`SDPV`）で、SPL が TF-A と U-Boot を受け取って進む。U-Boot は USB からの起動を見つけて fastboot に入ろうとするので、コンソールのキー入力で自動起動を止める。
+- U-Boot のプロンプトから、eMMC のファイルシステムに置いた Supervisor を読んで起動する。
+
+```
+ext4load mmc 0:2 0xd0000000 <Supervisor の zephyr.bin>
+dcache off; icache flush; go 0xd0000000
+```
+
+リセットがかかると、モジュールは eMMC のブートパーティション（Toradex のもの）から起動する。
+このイメージでもう一度起動するには、リカバリーモードに入れ直す。
+ホストの OpenSSL に ENGINE の API がないと、U-Boot のホスト用ツールがリンクできない。`u-boot-supervisor.config` で、署名をするツール（`TOOLS_LIBCRYPTO`、`TOOLS_KWBIMAGE`）を外してある。
+
+### M7 のログ
+
+Mallow では、M7 の UART はピンヘッダーにしか出ていない。
+`platform/fw/bringup-imx95.conf` を足すと、M7 のコンソールとログは、A55 と共有する範囲の RAM コンソール（0x84200000、64 KiB）に出る。
+読み方は 2 つある。
+
+- U-Boot から：`dcache off` のあとで `md.b 0x84200000 0x3000`。U-Boot は 0x90000000 より下の RAM をマップしていないので、MMU を切らずに読むとデータアボートになる。
+- Supervisor から：`supervisor/imx95_m7.conf` の `CONFIG_MCUI_PEER_RAM_CONSOLE_ADDR` で、Supervisor が自分のコンソールに `[peer] ` を付けて写す。
+
+RAM コンソールのビルドでは、カーネルが止まるときに Cortex-M のフォールトのレジスターも出す（`platform/fw/src/diag_cortex_m.c`）。
+M7 の ABFSR は、アドレスの残らないバスフォールト（imprecise）でも、どのバスで起きたかを示す。
+
+## 実機の結果（2026-11-30）
+
+Verdin iMX95（6 コア、8 GB、V1.1A）と Mallow、X12 の 10.1" LVDS パネルで、USB から RAM に読み込んで動かした。
+
+- **起動の連鎖**：このリポジトリで組んだ OEI、SM、SPL、TF-A、U-Boot が、U-Boot のプロンプトまで進む。uuu の開始から SPL の最初の行までが約 5 秒、U-Boot の最初の行までが約 9 秒だった（コンソールの時刻、1 秒単位）。1 回、SPL が USB のデバイスとして現れ直さずに止まった（原因は調べていない）。
+- **M7 の安全層**：SM が M7 を起動し、安全層がパネルに出る。M7 の起動からの時間は、表示の出力開始が 110 ms、安全層の最初のラッチが 127 ms だった。A55 の絵が来ない場合は、期限のあとの 1593 ms にバックライトが点く（3 回とも同じ値）。
+- **A55 のリッチ UI**：U-Boot の `go` で起動した Supervisor が、Mali で描いた絵を M7 に渡し、安全層の下に出る。A55 は `go` から約 2.0 秒でリッチ UI の最初のフレームを渡した。120 フレームに約 5.7 秒かかっている（1 フレームの描画が約 46 ms）。
+- **SM の分け方**：M7 は A55 のメモリ（0xD0000000 から）を読める。A55 の絵のバッファは 0xD6814000 からで、`app-window` の中にある。
+
+直したもの：
+
+- リンクの受信スレッドが待つセマフォを、`fw_link_init()` ではなく定義で初期化するようにした。このスレッドは `main()` より先に動く。初期化前のセマフォで待つと、待ち行列のリンクが NULL なので、アドレス 0 に書く。i.MX 95 の M7 ではそこが ITCM で、バスフォールト（imprecise、ABFSR は ITCM）になって止まった。`plat_lock` も同じ形だったので、定義で初期化するようにした。
+- アプリ面のフェッチ部と形式（「DPU の 2 枚のプレーン」）。
+- SM のパッチの LPI2C2（「System Manager の設定」）。
+
+確かめていないこと：
+
+- 電源を入れてからの時間。A55 を手で起動したので、最初の絵を合成で出す経路（A55 の最初のフレームを待ってバックライトを点ける）は通っていない。
+- eMMC のブートパーティションからの起動と、最も早い経路（`--a55-bin`）。
+- タッチ。M7 にタッチコントローラーをつないでいない。
+- アプリ面の切り替えで絵が乱れないか（LayerBlend の enable がシャドウレジスターかどうか）。
+- A55 のアプリ（cluster）が、起動後に 1 回フォールトして再起動することがあった（ユーザーモードでの命令アボート。再起動後は安定）。原因は調べていない。
+- Supervisor のシェルがキー入力に応答しなかった。原因は調べていない。
+
+## DSI の経路を実機で確かめるとき
+
+DSI（X4）の経路は実機で動かしていない。確かめる点を残しておく。
+
+1. **I2C が動くこと**：パネルドライバーの `bridge id:` の行が出るか。LPI2C3 を M7 の論理マシンに渡す必要がある（上の LPI2C2 の件）。クロックは、ドライバーが自分では入れない（Zephyr の LPI2C ドライバーはレートを読むだけ）。
+2. **DSI の PLL のロック**：Zephyr の DSI ドライバーは、ロックしなければ `DSI PHY init failed` を出す。yakogl のノートは、D-PHY の値が hal と Linux で違う点を U13〜U16 として挙げている。Zephyr の DSI ドライバーは hal の値を使う。
+3. **ブリッジの PLL のロック**：`SN65DSI83 up:` の行。
+4. **同期の極性**：DSI ホストは同期信号を負極性として受ける（Zephyr のドライバーで固定）。DPU にもそう出させている。絵がずれたり流れたりすれば、ここを疑う。
