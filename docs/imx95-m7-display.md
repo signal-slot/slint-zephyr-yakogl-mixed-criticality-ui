@@ -190,11 +190,12 @@ NXP のファームウェアは、`fetch.sh --accept-nxp-eula` で展開する�
 SM と OEI は、それぞれの makefile が求める Arm GNU Toolchain 15.2.rel1 でビルドする。
 TF-A と U-Boot は、Zephyr SDK の aarch64-zephyr-elf でビルドする。
 
-A55 の側は、`build.sh` の引数で 3 つから選ぶ。
+A55 の側は、`build.sh` の引数で 4 つから選ぶ。
 
 | 引数 | A55 で起動するもの | 中身 |
 | --- | --- | --- |
 | `--a55-bin <Supervisor>` | TF-A、Supervisor | Supervisor が最も早く起動する経路。TF-A と Supervisor を、ブート ROM が読む最初のコンテナーに入れる（`boot-imx95/mkimage-mcui.mak` の `flash_mcui_direct`）。SPL も U-Boot も通らない |
+| `--spl-a55-bin <Supervisor>` | SPL、TF-A、Supervisor | imx-mkimage の `flash_all_ddr` で、2 番目のコンテナーの U-Boot の位置に Supervisor を置く（0xD0000000）。TF-A は `--a55-bin` と同じビルド。2026-11-30 に USB から動いた |
 | `--uboot` | SPL、TF-A、Toradex の U-Boot | imx-mkimage の `flash_all_ddr`。U-Boot の既定の起動コマンドで Supervisor を起動する。U-Boot が残るので、Torizon も起動できる |
 | `--m7-only` | なし | imx-mkimage の `flash_m7_ddr`。SM と M7 だけが起動する（A55 の論理マシンにイメージがないことを、SM は `skip=1` で許している） |
 
@@ -210,7 +211,9 @@ TF-A は、BL33 の入り口を 0x90200000（U-Boot）に固定している（`p
 この経路では `PLAT_NS_IMAGE_OFFSET=0xD0000000` でビルドする。
 副コアの入り口の検査（入り口がこの値以上であること）も同じ値に従い、Supervisor の副コアは 0xD0000000 より上にあるので通る。
 
-実機で確かめていないこと：
+2026-11-30 に USB から 2 回動かしたが、A55 は動かなかった。M7 は安全層を出すが、A55 の側はコンソールに 1 文字も出さない（TF-A の最初の行も出ない）。同じ TF-A と Supervisor は、SPL を通す `--spl-a55-bin` では動くので、SPL が無いことが原因である。SPL のどの準備が要るのかは調べていない。
+
+確かめていないこと：
 
 - SPL がしていて、TF-A と Supervisor が当てにしていることがないか。A55 のクロックは、SM が A55 を起動するときに設定する（SM の設定の `PERF_A55 start=3|3`）。
 - ブート ROM が eMMC から読む速さ。Supervisor が大きいと、SPL の eMMC ドライバーで読むより遅い可能性がある。時間は測っていない。
@@ -294,10 +297,17 @@ Verdin iMX95（6 コア、8 GB、V1.1A）と Mallow、X12 の 10.1" LVDS パネ�
 - **シェル**：キー入力に応答しなかった。Mali ではリッチ UI のスレッドが 1 フレームの周期のほとんど（48 ms のうち約 46 ms）を使い、このボードの Supervisor は 1 コアで動くので、既定の優先度のシェルに実行時間が回らなかった。シェルの優先度をリッチ UI より上にした（i.MX 95 の 2 つの conf）。
 - **リッチ UI のスレッドのスタック**：262144 バイトのうち 2272 バイトしか残っていなかった（`kernel thread list`）。524288 バイトにした。使用量は 259872 バイトで変わらない。
 
+`--spl-a55-bin` の経路（同じ日、USB から 1 回）：
+
+- SPL が 2 番目のコンテナー（TF-A と Supervisor、23 MB）を受け取り、TF-A を経て Supervisor が動く。U-Boot は通らない。安全層の下にリッチ UI が出た。
+- コンソールの時刻で、SPL の「Jumping」から TF-A の最初の行までが 0.8 秒、そこから Supervisor の最初の行までが 0.2 秒だった。Supervisor は入り口から 2.1 秒でリッチ UI の最初のフレームを渡した。
+- USB の転送は 36 秒かかるので、M7 は A55 よりずっと先に動いている。最初の絵を合成で出す経路は、この方法では確かめられない。
+- このときの M7 と Supervisor は、コミットした版（診断を外した DPU ドライバー、シェルの優先度とスタックを変えた Supervisor）である。
+
 確かめていないこと：
 
 - 電源を入れてからの時間。A55 を手で起動したので、最初の絵を合成で出す経路（A55 の最初のフレームを待ってバックライトを点ける）は通っていない。
-- eMMC のブートパーティションからの起動と、最も早い経路（`--a55-bin`）。
+- eMMC のブートパーティションからの起動。最初の絵の合成と、電源を入れてからの時間は、これで確かめることになる。
 - タッチ。M7 にタッチコントローラーをつないでいない。Toradex の overlay では、コントローラーは maXTouch（0x4a、LPI2C3）である。2026-11-30 のボードの Linux では、どの I2C バスにも 0x4a が応答せず、ドライバーの probe が失敗している（X13 のタッチのケーブルがつながっているかは確かめていない）。
 - アプリ面の切り替えで絵が乱れないか（LayerBlend の enable がシャドウレジスターかどうか）。
 
