@@ -1,0 +1,61 @@
+imx95: GPIO pins the build keeps for a secure core
+
+bl31_plat_arch_setup() gives every pin of GPIO2 to GPIO5 to the non-secure
+world. A pin given away no longer takes a secure core's writes: on the
+Verdin iMX95 the Cortex-M7 (secure) switches the LVDS panel's backlight with
+GPIO2_IO06 and GPIO5_IO04, and its writes after TF-A had run were ignored
+(the panel stayed dark when the A55 started before the M7 lit it,
+2026-11-30).
+
+PLAT_GPIO2_SECURE_PINS and PLAT_GPIO5_SECURE_PINS (a mask each) leave pins
+out of that assignment. Without them nothing changes.
+---
+--- a/plat/imx/imx95/imx95_bl31_setup.c
++++ b/plat/imx/imx95/imx95_bl31_setup.c
+@@ -105,10 +105,21 @@
+ #endif
+ }
+ 
++#ifndef PLAT_GPIO2_SECURE_PINS
++#define PLAT_GPIO2_SECURE_PINS	U(0)
++#endif
++#ifndef PLAT_GPIO5_SECURE_PINS
++#define PLAT_GPIO5_SECURE_PINS	U(0)
++#endif
++
+ void bl31_plat_arch_setup(void)
+ {
+-	/* Assign all the GPIO pins to non-secure world by default */
+-	mmio_write_32(GPIO2_BASE + 0x10, 0xffffffff);
++	/* Assign all the GPIO pins to non-secure world by default, but the
++	 * pins the build keeps for a secure core (PLAT_GPIO2_SECURE_PINS,
++	 * PLAT_GPIO5_SECURE_PINS: a mask each, platform.mk). A pin given to the
++	 * non-secure world no longer takes a secure core's writes.
++	 */
++	mmio_write_32(GPIO2_BASE + 0x10, 0xffffffff & ~PLAT_GPIO2_SECURE_PINS);
+ 	mmio_write_32(GPIO2_BASE + 0x14, 0x3);
+ 	mmio_write_32(GPIO2_BASE + 0x18, 0xffffffff);
+ 	mmio_write_32(GPIO2_BASE + 0x1c, 0x3);
+@@ -123,7 +134,7 @@
+ 	mmio_write_32(GPIO4_BASE + 0x18, 0xffffffff);
+ 	mmio_write_32(GPIO4_BASE + 0x1c, 0x3);
+ 
+-	mmio_write_32(GPIO5_BASE + 0x10, 0xffffffff);
++	mmio_write_32(GPIO5_BASE + 0x10, 0xffffffff & ~PLAT_GPIO5_SECURE_PINS);
+ 	mmio_write_32(GPIO5_BASE + 0x14, 0x3);
+ 	mmio_write_32(GPIO5_BASE + 0x18, 0xffffffff);
+ 	mmio_write_32(GPIO5_BASE + 0x1c, 0x3);
+--- a/plat/imx/imx95/platform.mk
++++ b/plat/imx/imx95/platform.mk
+@@ -71,3 +71,11 @@
+ ifdef PLAT_NS_IMAGE_OFFSET
+ $(eval $(call add_define,PLAT_NS_IMAGE_OFFSET))
+ endif
++
++# GPIO pins that stay with the secure world (imx95_bl31_setup.c), a mask each
++ifdef PLAT_GPIO2_SECURE_PINS
++$(eval $(call add_define,PLAT_GPIO2_SECURE_PINS))
++endif
++ifdef PLAT_GPIO5_SECURE_PINS
++$(eval $(call add_define,PLAT_GPIO5_SECURE_PINS))
++endif

@@ -98,6 +98,10 @@ if [ $ROUTE != m7 ]; then
 		{ echo "build.sh: the TF-A tree is not the patched one of deps.lock (run fetch.sh)" >&2; exit 2; }
 	ATF_BL33=()
 	[ $ROUTE = direct ] || [ $ROUTE = spl ] && ATF_BL33=(PLAT_NS_IMAGE_OFFSET=0xD0000000)
+	# The M7's pins stay with the secure world: the LVDS panel's backlight,
+	# GPIO2_IO06 and GPIO5_IO04 (patches/imx-atf 0002; the M7 board's
+	# backlight-gpios).
+	ATF_BL33+=(PLAT_GPIO2_SECURE_PINS=0x40 PLAT_GPIO5_SECURE_PINS=0x10)
 
 	echo "build: TF-A (imx95, BL33 at ${ATF_BL33[*]:-0x90200000})"
 	rm -rf "$SRC/imx-atf/build"
