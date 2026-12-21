@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+# The jobs only read the repository: a pull request from a fork gets no more.
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
