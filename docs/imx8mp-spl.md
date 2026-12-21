@@ -217,8 +217,6 @@ Supervisor の変更は `supervisor/core/m7_boot.c` の 4 箇所、19 行であ�
 行の組み立ては、Zephyr に依存しないヘッダ `supervisor/core/spl_stamps.h` にあり、`tests/spl_stamps/run.sh` がホストで確かめる。
 表の配置は新しいヘッダ `include/cluster/spl_stamps.h` にある。
 既存のファイルで触ったのは `m7_boot.c` だけで、`CMakeLists.txt` は変えていない。
-`work/imx8mp-supervisor` はこのブランチの分岐点（`5d56bf7`）のあと `m7_boot.c` を変更しておらず、`git merge-tree` による試しのマージは衝突無しで終わった（2026-11-15、相手側は `b72afb3`）。
-マージ後の Supervisor はビルドしていない。
 
 ## 削減のスイッチ
 

@@ -5,12 +5,14 @@ different cores of the same SoC:
 
 - the **safety layer** (speed, gear, fuel, telltales; the vital values in the
   medical scene), drawn with Slint's software renderer on an MCU core: the
-  MCU-domain Cortex-R5F of a TI AM62P, or the Cortex-M7 of an NXP i.MX 8M Plus;
+  MCU-domain Cortex-R5F of a TI AM62P, or the Cortex-M7 of an NXP i.MX 8M Plus
+  or i.MX 95;
 - the **rich UI** (dials, drive information, waveforms), drawn with Slint's
-  FemtoVG renderer on the GPU by the Cortex-A53, through the
+  FemtoVG renderer on the GPU by the application core (Cortex-A53, or the
+  i.MX 95's Cortex-A55), through the
   [YakoGL](https://github.com/signal-slot/yakogl) OpenGL ES library.
 
-On the AM62P the A53 runs the "Supervisor": it loads signed, unprivileged
+The application core runs the "Supervisor": it loads signed, unprivileged
 applications (`apps/`), isolates their faults and restarts them. The rich UI
 is shown while the sandboxed application runs. When the application faults
 or is stopped, the rich UI disappears and the safety layer keeps updating on
@@ -26,16 +28,18 @@ which is in English.
 
 Only what the code and the documents in this repository were run on.
 
-| | Toradex Verdin AM62P | Toradex Verdin iMX8M Plus |
-| --- | --- | --- |
-| Carrier board | Dahlia | Mallow |
-| Display | Toradex 7" DSI display (Riverdi RVT70HSDNWCA0, 1024x600, SN65DSI83 DSI-to-LVDS bridge, ILI2132A touch) on the passive Toradex DSI Display Adapter | Toradex 10.1" DSI display (1280x800, SN65DSI84 bridge, ILI2132 touch) |
-| MCU core | MCU R5F (`mcu_r5f0_0`) | Cortex-M7 |
-| Console | Dahlia X18 (USB debug, FT4232H): UART_3 = A53 and U-Boot, UART_4 = R5F, 115200 Bd | The M7 has no serial console on the Mallow; it logs into a RAM ring (`platform/fw_imx8mp/README.md`) |
-| OS on the eMMC | Torizon OS, used to launch the demo with `kexec` (the docs record 7.6.1) | Torizon OS, used for the remoteproc route and to write the boot partition |
+| | Toradex Verdin AM62P | Toradex Verdin iMX8M Plus | Toradex Verdin iMX95 |
+| --- | --- | --- | --- |
+| Carrier board | Dahlia | Mallow | Mallow |
+| Display | Toradex 7" DSI display (Riverdi RVT70HSDNWCA0, 1024x600, SN65DSI83 DSI-to-LVDS bridge, ILI2132A touch) on the passive Toradex DSI Display Adapter | Toradex 10.1" DSI display (1280x800, SN65DSI84 bridge, ILI2132 touch) | Toradex Capacitive Touch Display 10.1" LVDS (1280x800) on X12, the SoC's own LVDS output |
+| MCU core | MCU R5F (`mcu_r5f0_0`) | Cortex-M7 | Cortex-M7 |
+| GPU | PowerVR BXS-4-64 | Vivante GC7000UL | Mali-G310 |
+| Console | Dahlia X18 (USB debug, FT4232H): UART_3 = A53 and U-Boot, UART_4 = R5F, 115200 Bd | UART_1 on the Mallow's pin header (the A53). The M7 has no serial console on the Mallow; it logs into a RAM ring (`platform/fw_imx8mp/README.md`) | UART_3 = A55. The M7's UART_4 is on the Mallow's pin header only; the M7 can log into shared memory instead (`docs/imx95-m7-display.md`) |
+| OS on the eMMC | Torizon OS, used to launch the demo with `kexec` and to write the boot partition (the docs record 7.6.1) | Torizon OS, used for the remoteproc route and to write the boot partition | Torizon OS 7; its U-Boot starts the Supervisor in the runs recorded here |
 
 Sources: `docs/porting.md`, `docs/display-sharing.md`, `docs/uboot-boot.md`,
-`platform/fw_imx8mp/boards/touch.overlay`, `platform/fw_imx8mp/docs/`.
+`platform/fw_imx8mp/boards/touch.overlay`, `platform/fw_imx8mp/docs/`,
+`docs/imx95-m7-display.md`, `boards/toradex/verdin_imx95/doc/index.rst`.
 `docs/demo-hardware.md` describes optional physical demo inputs (switches, a
 potentiometer, a fuel nozzle with a reed switch). None are needed: every
 input can be set from a shell.
@@ -45,8 +49,9 @@ input can be set from a shell.
 | | Result |
 | --- | --- |
 | QEMU, native_sim | Package verification, isolation, fault and restart, SD update and platform model tests (`tests/`). No safety layer and no rich UI: QEMU has neither the MCU core nor the GPU. |
-| Verdin AM62P | The R5F safety layer and the GPU-drawn rich UI on one panel, composited by the DSS. Rich UI at the panel rate (about 59.4 fps, no skipped frames, 2026-11-07). A power-on boot straight into the demo exists: a second-stage loader from yakogl in eMMC boot1 loads the Supervisor and the R5F images. Measured 2026-11-08: the safety layer about 3 s after power-on, the rich UI about 1 s later. Known defect: on some power-ons the R5F does not start and the panel stays dark (under investigation). The loader is not on yakogl's main branch yet. |
-| Verdin iMX8M Plus | "Route 3": the M7 blends its safety layer into the frame the A53 renders and flips the panel. Power-on to the first M7 picture latched: 536.6 ms (2026-11-08); the A53 rich UI at 60 fps without frame gaps. The A53 image that ran is yakogl's Slint example. This repository's Supervisor now builds as that A53 image, starts the M7 itself and is packed into the loader's payload; that image has not run on a board. |
+| Verdin AM62P | The R5F safety layer and the GPU-drawn rich UI on one panel, composited by the DSS. Rich UI at the panel rate (about 59.4 fps, no skipped frames, 2026-11-07). Power-on boot from eMMC boot1 through TI's MCU+ SDK SBL (`sbl/`): the SBL starts the MCU R5F before the A53, then TF-A and yakogl's second-stage loader, which loads the Supervisor. The first lit picture is the composite of both layers, at 241 ms of R5F uptime (2026-11-22, `docs/display-sharing.md`). Not measured from power-on. Seen once on this route (2026-11-13): the panel stayed dark until a power cycle; no log was attached, so it is not explained. On the earlier route, where the Supervisor starts the R5F (`direct.conf`), the safety layer came about 3 s after power-on (2026-11-08) and on some power-ons the R5F did not start; that defect was not resolved. |
+| Verdin iMX8M Plus | "Route 3": the M7 blends its safety layer into the frame the A53 renders and flips the panel. The A53 image is this repository's Supervisor, which starts the M7. From eMMC boot1, the first lit picture is latched 532.9 ms after the SPL starts with the lean SPL of `spl-imx8mp/`, and 469.0 ms with its direct load (2026-11-16, `docs/imx8mp-spl-board-runs.md`; the boot ROM's time before the SPL is not included). The fuel gauge on the M7's layer and the touch fault were seen on the panel (2026-11-16). Earlier, with yakogl's Slint example as the A53 image: 536.6 ms, and the rich UI at 60 fps without frame gaps (2026-11-08). |
+| Verdin iMX95 | The M7's safety layer over the A55's rich UI, drawn on the Mali-G310, on the LVDS panel (2026-11-30, `docs/imx95-m7-display.md`; boot image loaded over USB, the Supervisor started from U-Boot or by the SPL). The M7 latches its first safety picture 127 ms after it starts. The rich UI takes about 46 ms a frame (120 frames in about 5.7 s). The A55 restarts alone while the M7 keeps the panel. One boot from the eMMC boot partition ran with the panel dark (TF-A had taken the backlight pins from the M7); the fix is built and has not run. Not measured from power-on. Not done: touch, the DSI output, the first picture as a composite. |
 
 ## Try it without hardware (QEMU, native_sim)
 
@@ -216,9 +221,28 @@ kexec_zephyr zephyr.bin 0x82000000 r5_ddr.bin@0x90000000 r5_tcm.bin@0x90c00000
 
 `zephyr.bin` is `build/sup_rich/zephyr/zephyr.bin`. The Supervisor starts
 the R5F through TISCI, brings up the GPU and starts the `cluster`
-application. `kernel reboot cold` on the A53 shell goes back to Torizon. The
-power-on boot from eMMC boot1 is not described here, because its loader is
-not on yakogl's main branch yet.
+application. `kernel reboot cold` on the A53 shell goes back to Torizon.
+
+At power-on, from eMMC boot1 (`sbl/`; boot0 keeps Toradex's chain to Torizon):
+
+```sh
+sbl/fetch.sh <work>       # TI's MCU+ SDK, compiler and SysConfig, Toradex's TF-A; nothing is redistributed here
+# the Supervisor as above, with -DEXTRA_CONF_FILE="sbl.conf;richui.conf"
+sbl/tools/slot-payload.sh "$YAKOGL_DIR" build/sup_rich slot.img
+sbl/build.sh <work> --r5f-elf build/fws/zephyr/zephyr.elf --loader-elf <boot_stage2 build>/zephyr/zephyr.elf
+```
+
+`<work>/out/bootpart-sbl-4MiB.bin` is the image for boot1: TI's SBL, the R5F
+firmware, TF-A and yakogl's second-stage loader
+(`driver/samples/zephyr/boot_stage2`), which reads `slot.img` from a file on
+the eMMC by raw sectors. yakogl's `docs/notes/am62p-direct-boot.md` ("At the
+board", "Recovery") has the loader's build, how the slot file is made and
+where its sectors come from, the boot1 write and the way back. The sectors in
+`slot-payload.sh` (`SLOT_SECTOR`, `SLOT_END_SECTOR`) are those of the board
+this ran on: set them, and the loader's, to your own slot file's.
+`sbl/tools/to-boot0.py` sends the board back to boot0 over the A53 console.
+A Supervisor built with `sbl.conf` leaves its `.bss` to that loader and
+works only with a payload from `slot-payload.sh`.
 
 ### What you should see
 
@@ -237,44 +261,39 @@ not on yakogl's main branch yet.
 
 ## Verdin iMX8M Plus (route 3)
 
-This repository has the M7 side, `platform/fw_imx8mp`. It runs the same safety
-model and the same `platform/fw/ui/safety.slint`, and blends in software
-because the LCDIF scans out a single plane. The A53 side is yakogl's
-`examples/slint`, built with `imx8mp_route3.conf`.
+`platform/fw_imx8mp` is the M7 side. It runs the same safety model and the
+same `platform/fw/ui/safety.slint`, and blends in software because the LCDIF
+scans out a single plane.
 
-The Supervisor is being moved onto this A53. It builds for
+The A53 side is this repository's Supervisor, built for
 `verdin_imx8mp/mimx8ml8/a53/direct` with the GPU rich UI at 1280x800 on the
-Vivante GC7000 (`supervisor/boards/verdin_imx8mp_mimx8ml8_a53_direct.conf`
-with `richui.conf`), and its platform link is the producer of the frame ring
-(`supervisor/core/link_ring.c`, `link_ring_core.c`): the rich UI renders into
-the A53's four buffers in the M7's carve-out, each frame is published to the
-ring, the vehicle state is read from the M7's page, and the frame loop is
-paced by the sequence number the M7 reports as shown.
+Vivante GC7000UL (`route3.conf` with `richui.conf`; the Mallow's console needs
+`supervisor/boards/mallow_uart1_console.overlay`). Its platform link is the
+producer of the frame ring (`supervisor/core/link_ring.c`,
+`link_ring_core.c`): the rich UI renders into the A53's four buffers in the
+M7's carve-out, each frame is published to the ring, the vehicle state is read
+from the M7's page, and the frame loop is paced by the sequence number the M7
+reports as shown. As the power-on image it also
 
-With `supervisor/route3.conf` the same image is the power-on image of route 3,
-doing what yakogl's example image did for the M7:
-
-- it starts the M7 (`supervisor/core/m7_boot.c`, `m7_boot_core.c`) from an
+- starts the M7 (`supervisor/core/m7_boot.c`, `m7_boot_core.c`) from an
   image the second-stage loader placed in DDR beside the Supervisor
   (`sdk/tools/m7split.py` turns the M7's ELF into it), reads the TCM back,
   hands the M7 the ring's session and releases the core through TF-A;
-- it brings the panel up from cold with the backlight off
+- brings the panel up from cold with the backlight off
   (`supervisor/core/panel_imx8mp.c`, through yakogl's display driver) and
   leaves the first lit picture to the M7;
-- it arms WDOG1 and feeds it (`supervisor/core/wdog_imx.c`);
-- it writes the A53's stamps into the boot timeline page the M7 reads, and
+- arms WDOG1 and feeds it (`supervisor/core/wdog_imx.c`);
+- writes the A53's stamps into the boot timeline page the M7 reads, and
   prints both cores' stamps once the first frame is on the panel.
 
 A blob that is missing or damaged, a TCM that reads back wrong, an M7 or a
 panel that does not come up: the Supervisor keeps running, says so once, and
-`mcui stats` reports "no M7". `platform/fw_imx8mp/scripts/route3-payload.sh`
-packs the Supervisor and the M7 into the loader's payload. All of this is
-built and tested on the host (`tests/link_ring`, `tests/m7_boot`,
-`sdk/tools/test_m7split.py`); **none of it has run on a board**.
-`docs/imx8mp-route3-first-run.md` (Japanese) is the plan for the first run:
-what to write, what to expect, and how to get back. Not done: restarting the
-A53 under a running M7, the medical scene on this board, and the
-boot-partition image itself, which needs a dump of the board's boot0.
+`mcui stats` reports "no M7". This image booted from eMMC boot1 on
+2026-11-15 and 2026-11-16; `docs/imx8mp-spl-board-runs.md` (Japanese) has
+the runs and their times, `docs/imx8mp-route3-first-run.md` the plan they
+followed and the way back. The host tests are `tests/link_ring`,
+`tests/m7_boot` and `sdk/tools/test_m7split.py`. Not done: restarting the
+A53 under a running M7, and the medical scene on this board.
 
 ### Build the M7 firmware
 
@@ -290,20 +309,21 @@ module (in the `west.yml` allow-list). Output:
 
 ### Boot
 
-- **At power-on, yakogl's example image (the one that has run).** yakogl's
-  direct image carries this M7 ELF
-  (`-DCONFIG_YAKOGL_BOARD_IMX8MP_ROUTE3_M7_ELF=...`), brings the panel up,
-  releases the M7 and publishes every frame to the ring. It is written to eMMC
-  boot1 together with a second-stage loader. yakogl's
-  `docs/notes/imx8mp-direct-boot.md` has the build, the write, the recovery
-  and the boot-partition layout. Building the boot image needs a dump of your
-  own board's boot0.
-- **At power-on, the Supervisor (built, not run).** Build the Supervisor with
+- **At power-on, the Supervisor.** Build the Supervisor with
   `-DEXTRA_CONF_FILE="route3.conf;richui.conf"`, the M7 firmware as above, and
   run `platform/fw_imx8mp/scripts/route3-payload.sh <yakogl> <Supervisor
-  build> <M7 build> <out>`. The payload goes into yakogl's loader and that
-  into the boot image the same way as the example's
-  (`docs/imx8mp-route3-first-run.md`).
+  build> <M7 build> <out>`. The payload goes into yakogl's second-stage
+  loader, and that into a boot image for eMMC boot1; yakogl's
+  `docs/notes/imx8mp-direct-boot.md` has the build, the write, the recovery
+  and the boot-partition layout. The boot image needs a dump of your own
+  board's boot0. `spl-imx8mp/` (`fetch.sh`, `build.sh --base <boot image>`)
+  builds the SPL from source with boot-time stamps and puts its faster
+  variants into that image (`docs/imx8mp-spl.md`).
+- **At power-on, yakogl's example image.** yakogl's direct image
+  (`examples/slint` with `imx8mp_route3.conf`) can carry this M7 ELF
+  (`-DCONFIG_YAKOGL_BOARD_IMX8MP_ROUTE3_M7_ELF=...`) in the Supervisor's
+  place: it brings the panel up, releases the M7 and publishes every frame to
+  the ring. This is the image the 2026-11-08 figures come from.
 - **From Torizon OS.** `platform/fw_imx8mp/scripts/install_route3.sh`
   installs a systemd unit that starts the M7 through remoteproc at every boot
   and lets it adopt the panel Linux has lit (`platform/fw_imx8mp/README.md`,
@@ -317,6 +337,29 @@ picture. From Torizon, `platform/fw_imx8mp/scripts/status.sh` and
 `platform/fw_imx8mp/scripts/dump_fb.sh` read the M7's status block and frame
 buffers.
 
+## Verdin iMX95
+
+The M7 (`platform/fw` built for `verdin_imx95/mimx9596/m7/ddr`) owns the
+display: the DPU's two planes, the SoC's LVDS bridge and the backlight. The
+A55 runs the Supervisor (`verdin_imx95/mimx9596/a55`, with
+`imx95_m7.conf` and `richui.conf`), draws the rich UI on the Mali-G310 through
+YakoGL and hands its frames to the M7 over shared memory and a messaging
+unit, as the A53 does to the R5F on the AM62P. The System Manager gives the
+display to the M7's side (`boot-imx95/patches/imx-sm-toradex`).
+`supervisor/imx95_a55only.conf` is the A55 alone with the rich UI, without
+the M7.
+
+```sh
+boot-imx95/fetch.sh <work> --accept-nxp-eula   # Toradex's SM, OEI, U-Boot, NXP's TF-A and firmware (NXP's EULA)
+boot-imx95/build.sh <work> --m7-bin <M7 build>/zephyr/zephyr.bin --spl-a55-bin <Supervisor build>/zephyr/zephyr.bin
+```
+
+`<work>/out/flash.bin` is the boot image. `build.sh` has three other routes
+for the A55 (`--uboot`, `--m7-only`, and `--a55-bin`, which did not start the
+A55 on the board). `docs/imx95-m7-display.md`
+(Japanese) has the builds, the load over USB with `uuu` that leaves the eMMC
+alone, what ran on 2026-11-30 and what has not been checked.
+
 ## Repository layout
 
 ```
@@ -325,14 +368,17 @@ include/mcui/       capability syscalls, package format, platform core API, driv
 lib/pkg/            package verification (Monocypher)
 lib/platform_core/  portable MCU logic: vehicle and medical models, warnings, heartbeat watch
 lib/display_calc/   display register calculations (native tests)
-platform/fw/        AM62P MCU R5F firmware; ui/safety.slint is the safety layer of both boards
+platform/fw/        MCU firmware of the AM62P (R5F) and the i.MX 95 (M7); ui/safety.slint is the safety layer of every board
 platform/fw_imx8mp/ i.MX 8M Plus Cortex-M7 firmware (route 3)
 supervisor/         A53 Application Supervisor (core/ is shared with the tests)
 supervisor/rich_ui/ the rich UI crate: ui/cluster.slint and ui/medmon.slint, drawn by the GPU
 apps/               sandboxed applications: cluster, slint_demo, hello*, gpu_demo, fault tests t_*
 sdk/                application SDK: runtime, pkgtool.py, build-app.sh, Dockerfile
-boards/ soc/ dts/   extensions of yakogl's board and SoC definitions (AM62P MCU R5F, i.MX8MP A53 hook)
-drivers/            R5F drivers: polling TISCI, AM62P DSS, Cadence DSI/DPHY, SN65DSI83
+boards/ soc/ dts/   extensions of yakogl's board and SoC definitions (AM62P MCU R5F, i.MX8MP A53 hook, i.MX 95 M7)
+drivers/            MCU drivers: polling TISCI, AM62P DSS, Cadence DSI/DPHY, SN65DSI83, i.MX 95 DPU
+sbl/                AM62P power-on boot through TI's MCU+ SDK SBL (fetch.sh, build.sh, patches)
+spl-imx8mp/         i.MX 8M Plus SPL built from source, with boot-time stamps and faster variants
+boot-imx95/         i.MX 95 boot image: System Manager, OEI, TF-A, with the display given to the M7
 tests/              twister suites, and tests/ui_layers (host check of the two layers)
 tools/uicheck/      renders the rich UI and the safety layer on the host and checks the overlap
 scripts/            env.sh, run-tests.sh, run-qemu.sh, apply-zephyr-patches.sh, sbom.py, ...
@@ -355,6 +401,8 @@ zephyr/             Zephyr module definition, and the Zephyr patches (patches.ym
 | `docs/porting.md` | AM62P addresses, interrupts, board definitions |
 | `docs/gpu.md` | the GPU service and the PowerVR BXS |
 | `platform/fw_imx8mp/README.md`, `platform/fw_imx8mp/docs/` | the i.MX 8M Plus M7 firmware and route 3 |
+| `docs/imx8mp-route3-first-run.md`, `docs/imx8mp-spl.md`, `docs/imx8mp-spl-board-runs.md` | the Supervisor as the i.MX 8M Plus power-on image, the SPL built here, and the board runs |
+| `docs/imx95-m7-display.md`, `docs/imx95-pre-study.md` | the Verdin iMX95: the M7's display, the boot image, the board runs |
 | `zephyr/patches/README.md` | why each Zephyr patch is needed |
 
 ## Licence

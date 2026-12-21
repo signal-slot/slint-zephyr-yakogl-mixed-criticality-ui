@@ -11,7 +11,7 @@ route 3 のイメージそのものの作り方と、Supervisor が出す他の�
 ## 起動の前に揃えるもの
 
 SPL のスタンプを読んで出すのは Supervisor である。
-このブランチ（`work/imx8mp-spl`）の `supervisor/core/m7_boot.c` の変更が入った Supervisor でペイロードを作り直さないと、`[YKTL] spl` の行は出ない。
+`supervisor/core/m7_boot.c` が SPL のスタンプの表を読む版（`c541ce3` 以降）の Supervisor でペイロードを作り直さないと、`[YKTL] spl` の行は出ない。
 SPL 側だけを差し替えた場合、起動はするが、表は誰にも読まれずに DDR に残る。
 
 作り直した route 3 のブートイメージ（`x2-mkflash.py build` の出力）に対して、次の 1 行で 4 つのイメージができる。

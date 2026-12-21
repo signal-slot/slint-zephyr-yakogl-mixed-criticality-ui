@@ -9,7 +9,7 @@
 | Slint レンダラーの接続 | software renderer: R5F / M7 の安全レイヤと非特権 Rust アプリ（`apps/slint_demo`）。FemtoVG（GL ES 2.0）: Supervisor のリッチ UI（信頼側。非特権アプリから GPU で Slint を描く経路は無い） |
 | R5F からの A53 起動、TISCI での A53 リセット | polling TISCI クライアントは実装。A53 リセット要求は未実装 |
 | SD ホストドライバ（実機） | 未接続。RAM ディスク上の FAT で同じ API を検証 |
-| 実機での動作確認 | Verdin AM62P と Verdin iMX8M Plus で動作（`README.md`）。AM62P の電源投入起動で R5F が起動しないことがある（調査中） |
+| 実機での動作確認 | Verdin AM62P、Verdin iMX8M Plus、Verdin iMX95 で動作（`README.md` の Status）。AM62P では、Supervisor が R5F を起動する以前の経路（`direct.conf`）で、電源投入時に R5F が起動しないことがあった（未解決）。SBL の経路では、パネルが暗いままの起動を 1 回見ている（2026-11-13、ログなし、原因不明） |
 | touch 入力 | QEMU の virtio タブレットで動作確認済み。AM62P 実機は R5F が ILI2132A を読んで A53 に送る（`docs/demo-hardware.md`） |
 
 ## 設計上の制約
