@@ -379,7 +379,7 @@ alone, what ran on 2026-11-30 and what has not been checked.
 ## Repository layout
 
 ```
-include/cluster/    ABI, MCU-A53 messages, frame ring, UI layout (the same headers as yakogl)
+include/cluster/    ABI, MCU-A53 messages, frame ring, UI layout (defined here; yakogl's samples carry a copy: scripts/check-cluster-abi.sh)
 include/mcui/       capability syscalls, package format, platform core API, drivers
 lib/pkg/            package verification (Monocypher)
 lib/platform_core/  portable MCU logic: vehicle and medical models, warnings, heartbeat watch
