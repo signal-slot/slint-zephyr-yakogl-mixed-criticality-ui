@@ -6,7 +6,8 @@
  *
  *   display_port_am62p.c  the AM62P DSS
  *
- * each under the two-plane composition backend (ce_twoplane.h).
+ * each under the engine's two-plane composition backend (hwlayer-manager's
+ * backends/twoplane, through twoplane_zephyr.h).
  *
  * The safety plane has two buffers, the driver's. One is scanned (the front),
  * the other is the one to draw into next (the back); which is which follows

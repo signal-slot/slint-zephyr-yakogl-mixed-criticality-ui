@@ -14,8 +14,16 @@ if(CONFIG_CPU_CORTEX_M AND CONFIG_RAM_CONSOLE)
   target_sources(app PRIVATE src/diag_cortex_m.c)
 endif()
 target_sources_ifdef(CONFIG_MCUI_FW_RPROC_MBOX app PRIVATE src/rproc_mbox.c)
-target_sources_ifdef(CONFIG_MCUI_FW_DISPLAY_HW app PRIVATE src/display_hw.c src/first_picture.c
-                     src/compositor.c src/ce_twoplane.c)
+# The display goes through the hardware composition engine (hwlayer-manager):
+# its two-plane backend is compiled from that checkout, as the engine's crate
+# is (rust/hwlayer.cmake sets HWLAYER_DIR).
+if(CONFIG_MCUI_FW_DISPLAY_HW)
+  include(${CMAKE_CURRENT_SOURCE_DIR}/rust/hwlayer.cmake)
+  target_sources(app PRIVATE src/display_hw.c src/first_picture.c src/compositor.c
+                 src/twoplane_zephyr.c ${HWLAYER_DIR}/backends/twoplane/ce_twoplane.c)
+  target_include_directories(app PRIVATE ${HWLAYER_DIR}/backends/twoplane
+                             ${HWLAYER_DIR}/crates/composition-ffi/include)
+endif()
 if(CONFIG_MCUI_FW_DISPLAY_HW AND CONFIG_MCUI_DSS_AM62P)
   target_sources(app PRIVATE src/display_port_am62p.c)
 endif()
@@ -54,7 +62,7 @@ if(CONFIG_MCUI_FW_SLINT)
   if(NOT EXISTS "${MCUI_SLINT_DIR}/api/rs/slint/Cargo.toml")
     message(FATAL_ERROR "MCUI_FW_SLINT: MCUI_SLINT_DIR='${MCUI_SLINT_DIR}' is not a Slint checkout")
   endif()
-  include(${CMAKE_CURRENT_SOURCE_DIR}/rust/hwlayer.cmake)
+  include(${CMAKE_CURRENT_SOURCE_DIR}/rust/hwlayer.cmake)  # for a build without the display
   set(CARGO_SRC "${CMAKE_CURRENT_SOURCE_DIR}/rust")
   set(SLINT_DIR "${MCUI_SLINT_DIR}")
   set(cargo_build_dir "${CMAKE_CURRENT_BINARY_DIR}/rust")

@@ -7,7 +7,8 @@
  * a buffer handed to the display is not drawn into again before the engine
  * releases it, and "on the panel" is reported only once the hardware latched
  * it. The display controller itself is behind a backend (ce_backend_ops),
- * ce_twoplane.c for a two-plane display driver (the AM62P DSS).
+ * hwlayer-manager's backends/twoplane for a two-plane display driver (the
+ * AM62P DSS, the i.MX 95 DPU).
  *
  * One engine, used from several threads (the main loop, the link's RX
  * thread, the vsync thread): every call here takes the compositor's lock.
@@ -21,18 +22,26 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <composition_engine.h>
+#include <ce_twoplane.h>
 #include <zephyr/kernel.h>
 
 /* A buffer the firmware presents: one of the safety layer's, or a frame of
- * the application on the A53. */
+ * the application on the A53. Its first members are the two-plane backend's
+ * record of a buffer (<ce_twoplane.h>), which the backend reads through
+ * `record`: the same storage under both names. */
 struct fw_comp_buffer {
-	uint32_t id;           /* the engine's buffer id, nonzero */
-	uintptr_t pa;          /* first pixel, as the display controller reads it */
-	uint32_t width;
-	uint32_t height;
-	uint32_t stride_bytes;
-	uint32_t format;       /* CE_FORMAT_* */
-	uint32_t seq;          /* the producer's frame number (application frames) */
+	union {
+		struct ce_twoplane_record record;
+		struct {
+			uint32_t id;           /* the engine's buffer id, nonzero */
+			uint32_t seq;          /* the producer's frame number (application frames) */
+			uintptr_t pa;          /* first pixel, as the display controller reads it */
+			uint32_t width;
+			uint32_t height;
+			uint32_t stride_bytes;
+			uint32_t format;       /* CE_FORMAT_* */
+		};
+	};
 	bool in_table;
 };
 

@@ -53,6 +53,11 @@ input can be set from a shell.
 | Verdin iMX8M Plus | "Route 3": the M7 blends its safety layer into the frame the A53 renders and flips the panel. The A53 image is this repository's Supervisor, which starts the M7. From eMMC boot1, the first lit picture is latched 532.9 ms after the SPL starts with the lean SPL of `spl-imx8mp/`, and 469.0 ms with its direct load (2026-11-16, `docs/imx8mp-spl-board-runs.md`; the boot ROM's time before the SPL is not included). The fuel gauge on the M7's layer and the touch fault were seen on the panel (2026-11-16). Earlier, with yakogl's Slint example as the A53 image: 536.6 ms, and the rich UI at 60 fps without frame gaps (2026-11-08). |
 | Verdin iMX95 | The M7's safety layer over the A55's rich UI, drawn on the Mali-G310, on the LVDS panel (2026-11-30, `docs/imx95-m7-display.md`; boot image loaded over USB, the Supervisor started from U-Boot or by the SPL). The M7 latches its first safety picture 127 ms after it starts. The rich UI takes about 46 ms a frame (120 frames in about 5.7 s). The A55 restarts alone while the M7 keeps the panel. One boot from the eMMC boot partition ran with the panel dark (TF-A had taken the backlight pins from the M7); the fix is built and has not run. Not measured from power-on. Not done: touch, the DSI output, the first picture as a composite. |
 
+The AM62P and iMX95 results above were measured with hwlayer-manager
+`4e698d3` and this repository's earlier copy of its two-plane backend. With
+the commit `west.yml` pins now, the two MCU firmwares build (2026-12-21) and
+have not run on a board.
+
 ## Try it without hardware (QEMU, native_sim)
 
 The CI workflow (`.github/workflows/ci.yml`, with the workspace set-up in
@@ -75,9 +80,14 @@ The CI workflow (`.github/workflows/ci.yml`, with the workspace set-up in
 - A Slint checkout. `west update` puts one in `modules/lib/slint`, at the
   commit `west.yml` pins (the one the board builds were made with).
 - A checkout of [hwlayer-manager](https://github.com/signal-slot/hwlayer-manager),
-  the hardware composition engine the MCU firmware presents its planes
-  through. `west update` puts it in `modules/lib/hwlayer-manager`, which the
-  firmware builds find by themselves; elsewhere, set `MCUI_HWLAYER_DIR`.
+  the hardware composition engine the MCU firmware of the AM62P and the
+  i.MX 95 presents its planes through. `west update` puts it in
+  `modules/lib/hwlayer-manager` at the commit `west.yml` pins
+  (`3ec4792b536d182c37b9df5cee85378fcadd29e5`), which the firmware builds
+  find by themselves; elsewhere, set `MCUI_HWLAYER_DIR`. The firmware's Rust
+  crate takes the engine's crate (`composition-ffi`) and the build compiles
+  the engine's two-plane backend from that checkout. hwlayer-manager has no
+  releases; its main moves fast, so use the pinned commit.
 
 ### Workspace
 

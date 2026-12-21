@@ -219,8 +219,9 @@ static void link_rx_thread(void *a, void *b, void *c)
  * Each application frame is presented from here (fw_display_on_frame ->
  * fw_comp_present), so the composition engine's planner runs on this stack.
  * Its peak, measured on the AM62P (kernel thread stacks), was 10624 bytes on
- * 2026-11-22 and is 6916 bytes since hwlayer-manager 4e698d3 builds the plan
- * in place (2026-11-23); 16 KiB is kept, more than twice that.
+ * 2026-11-22 and 6916 bytes with hwlayer-manager 4e698d3, which builds the
+ * plan in place (2026-11-23); 16 KiB is kept, more than twice that. Not
+ * measured again with the engine west.yml pins now.
  */
 K_THREAD_DEFINE(fw_link_rx_tid, 16384, link_rx_thread, NULL, NULL, NULL, -2, 0, 0);
 

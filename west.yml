@@ -41,9 +41,13 @@ manifest:
       path: modules/lib/slint
       clone-depth: 1
     # The hardware composition engine: the MCU firmware presents its planes
-    # through it (platform/fw/src/compositor.c). Not a Zephyr module: the
-    # firmware's Rust crate takes it by path (platform/fw/rust/hwlayer.cmake).
+    # through it (platform/fw/src/compositor.c). The firmware's Rust crate
+    # takes the engine's crate by path and the build compiles its two-plane
+    # backend from this checkout (platform/fw/rust/hwlayer.cmake). The
+    # checkout is also a Zephyr module, whose own build of the engine
+    # (CONFIG_COMPOSITION_ENGINE) stays off: that one is for a firmware with
+    # no Rust code of its own.
     - name: hwlayer-manager
       remote: signal-slot
-      revision: 4e698d34c00b826fd151d769f2e97d6a30c90e9a
+      revision: 3ec4792b536d182c37b9df5cee85378fcadd29e5
       path: modules/lib/hwlayer-manager

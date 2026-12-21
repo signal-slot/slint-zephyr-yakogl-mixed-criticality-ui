@@ -127,7 +127,10 @@ R5F は安全要素だけを所定の位置に描き、それ以外は透明の�
 ### 合成エンジン経由の提示
 
 R5F は 2 枚のプレーンを、ハードウェア合成エンジン [hwlayer-manager](https://github.com/signal-slot/hwlayer-manager) を通して出す（`platform/fw/src/compositor.c`）。
-エンジンのバックエンドは、2 枚のプレーンを持つ表示ドライバー用の `platform/fw/src/ce_twoplane.c` である。
+エンジンのバックエンドは、2 枚のプレーンを持つ表示ドライバー用の `ce_twoplane.c` である。
+このファイルは hwlayer-manager の `backends/twoplane/` にあるものをビルドする（2026-11-23 までの実機確認では、このリポジトリの `platform/fw/src/` に写しがあった）。Zephyr との接続（割り込みの禁止、vsync ごとのセマフォ、バッファの表、ドライバーの関数表）は `platform/fw/src/twoplane_zephyr.c` と `twoplane_zephyr.h` が持つ。
+エンジン本体（`composition-ffi`）は、ファームウェアの Rust クレートに rlib として入る。hwlayer-manager の Zephyr モジュールの `CONFIG_COMPOSITION_ENGINE` は使わない（Rust のコードを持たないファームウェア用である）。
+hwlayer-manager のコミットは `west.yml` が固定する。2026-12-21 に `3ec4792b` にした。この組み合わせで確かめたのはビルドだけで（AM62P の R5F と Verdin iMX95 の M7、2026-12-21）、実機では動かしていない。下の実機の値は、`4e698d3` と写しのバックエンドで測ったものである。hwlayer-manager の側では、`backends/twoplane/` のバックエンドを `0f4cca01` で AM62P の R5F に載せて動かしている（2026-11-30、hwlayer-manager の `docs/m3-am62p-report.md`）。
 AM62P では、`platform/fw/src/display_port_am62p.c` が DSS ドライバーの API をそのまま渡す。
 
 実機（Verdin AM62P、SBL からの電源投入起動）での結果：

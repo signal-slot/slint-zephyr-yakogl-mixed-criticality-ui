@@ -10,8 +10,9 @@ endif()
 if(NOT MCUI_HWLAYER_DIR AND WEST_TOPDIR)
   set(MCUI_HWLAYER_DIR "${WEST_TOPDIR}/modules/lib/hwlayer-manager")
 endif()
-if(NOT EXISTS "${MCUI_HWLAYER_DIR}/crates/composition-ffi/Cargo.toml")
-  message(FATAL_ERROR "MCUI_HWLAYER_DIR='${MCUI_HWLAYER_DIR}' is not a hwlayer-manager checkout "
+if(NOT EXISTS "${MCUI_HWLAYER_DIR}/crates/composition-ffi/Cargo.toml" OR
+   NOT EXISTS "${MCUI_HWLAYER_DIR}/backends/twoplane/ce_twoplane.c")
+  message(FATAL_ERROR "MCUI_HWLAYER_DIR='${MCUI_HWLAYER_DIR}' is not a hwlayer-manager checkout with backends/twoplane "
                       "(west update fetches it into modules/lib/hwlayer-manager)")
 endif()
 set(HWLAYER_DIR "${MCUI_HWLAYER_DIR}")

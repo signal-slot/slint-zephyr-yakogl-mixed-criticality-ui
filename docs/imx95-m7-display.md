@@ -19,7 +19,7 @@ A55 だけでリッチ UI を出す構成（`supervisor/imx95_a55only.conf`、M7
 | LVDS ブリッジ（LDB） | `drivers/display/display_imx95_dpu.c` の中（`lvds`） | SoC 内蔵。チャンネル 0、24 ビット、SPWG。I2C も外付けのブリッジもない |
 | バックライト | DPU のノードの `backlight-gpios`、`platform/fw/src/display_hw.c` | 有効化の線（GPIO5_IO04）と、PWM の線（GPIO2_IO06 を low に固定＝最大輝度）。最初の絵と同時に点ける |
 | A55 とのリンク | `platform/fw/src/link_ipm.c`（`MCUI_FW_LINK_MBOX`）、`dts/bindings/mailbox/mcui,link-mbox.yaml` | 共有メモリのリングは AM62P と同じ。ドアベルは MU7 |
-| ファームウェアの窓口 | `platform/fw/src/display_port_imx95.c` | `display_port.h` の i.MX 95 版。合成エンジンのバックエンドは AM62P と共通の `ce_twoplane.c` |
+| ファームウェアの窓口 | `platform/fw/src/display_port_imx95.c` | `display_port.h` の i.MX 95 版。合成エンジンのバックエンドは AM62P と共通の `ce_twoplane.c`（hwlayer-manager の `backends/twoplane/`） |
 
 `platform/fw` は、選んだ表示（`zephyr,display`）の大きさから安全層のレイアウトを選ぶ。
 1280x800 なので、i.MX8MP と同じ `ui/1280x800` になる。

@@ -9,7 +9,7 @@
  * safety layer only while the Supervisor reports the app alive.
  *
  * Both planes are presented through the hardware composition engine
- * (compositor.h, its two-plane backend ce_twoplane.c), on the SoC's display
+ * (compositor.h, the engine's two-plane backend under twoplane_zephyr.h), on the SoC's display
  * hardware (display_port.h; display_port_am62p.c on the AM62P): every change of the panel
  * is one frame of both layers, and what is on the panel is what the engine
  * reports presented, i.e. latched by the DSS.  A safety buffer is drawn into

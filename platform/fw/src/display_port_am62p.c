@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* display_port.h on the AM62P: the DSS driver (<mcui/am62p_dss.h>) under the
- * two-plane composition backend (ce_twoplane.h).
+ * two-plane composition backend (twoplane_zephyr.h).
  */
 
 #include "display_port.h"
-#include "ce_twoplane.h"
+#include "twoplane_zephyr.h"
 #include <mcui/am62p_dss.h>
 #include <zephyr/device.h>
 
@@ -49,22 +49,11 @@ static int set_app_buffer(const struct device *dev, const struct ce_twoplane_buf
 	return am62p_dss_set_app_buffer(dev, &cfg);
 }
 
-static const struct ce_twoplane_hw dss_hw = {
-	.app_format_ok = app_format_ok,
-	.set_app_buffer = set_app_buffer,
-	.enable_app_plane = am62p_dss_enable_app_plane,
-	.safety_flip = am62p_dss_safety_flip,
-	.safety_buffer = am62p_dss_safety_buffer,
-	.safety_front = am62p_dss_safety_front,
-	.safety_premultiplied = am62p_dss_safety_premultiplied,
-	.commit_count = am62p_dss_commit_count,
-	.latched_count = am62p_dss_latched_count,
-	.set_vsync_callback = am62p_dss_set_vsync_callback,
-};
+FW_TWOPLANE_HW(dss_hw, am62p_dss, app_format_ok, set_app_buffer);
 
 int fw_dpy_init(struct k_sem *wake, const ce_backend_ops **ops, void **ctx)
 {
-	int rc = ce_twoplane_init(&backend, &dss_hw, dss, wake);
+	int rc = fw_twoplane_init(&backend, &dss_hw, dss, wake);
 
 	if (rc != 0) {
 		return rc;
