@@ -55,8 +55,14 @@ input can be set from a shell.
 
 The AM62P and iMX95 results above were measured with hwlayer-manager
 `4e698d3` and this repository's earlier copy of its two-plane backend. With
-the commit `west.yml` pins now, the two MCU firmwares build (2026-12-21) and
-have not run on a board.
+the commit `west.yml` pins now, the two MCU firmwares build (2026-12-21). The
+AM62P ran once with it, started from Torizon through kexec (2026-12-22): both
+layers were on the panel, the rich UI kept the panel rate (120 frames in
+about 2021 ms, none skipped, over two minutes), and after a faulting
+application the rich UI went away and came back. The R5F's console was not
+connected in that run, so the time of the first picture and the stack of the
+thread the planner runs on were not measured again; the boot from eMMC boot1
+did not run with it. The iMX95's firmware has not run on a board with it.
 
 ## Try it without hardware (QEMU, native_sim)
 
