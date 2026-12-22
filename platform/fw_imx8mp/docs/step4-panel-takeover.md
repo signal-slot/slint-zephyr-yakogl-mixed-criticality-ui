@@ -7,7 +7,8 @@ buffers at a vblank, and the buffer the hardware is scanning holds the safety
 cluster composited over the frame underneath — all of it read back from Linux,
 with nobody looking at the panel.
 
-Everything in the quoted blocks came off the board. Nothing is reconstructed.
+Everything in the quoted blocks, and every measured time in this document, came off the
+board on 2026-09-21. Nothing is reconstructed.
 
 The result in one line is `lcdif_flags 0x00000007` — running, owned-by-M7,
 geometry-ok — with `lcdif_wait_us 0x000034ee` (13 550 us, inside one 16.5 ms
