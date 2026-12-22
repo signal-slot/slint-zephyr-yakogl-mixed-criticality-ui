@@ -250,7 +250,7 @@ west build -b verdin_am62p/am62p54/a53 -d build/sup_rich supervisor -- \
 
 2026-11-06 に実際に通したコマンド（イメージのリンクまで、このリポジトリのファイルの警告 0）。
 Zephyr workspace の module は `zephyr/module.yml` を持つものすべて（`zephyr` 本体とこのリポジトリを除く）、
-yakogl は上の書き出し（yakogl `9f592545`）+ ブロブ:
+yakogl は上の書き出し（2026-11-06 時点の yakogl）+ ブロブ:
 
 ```sh
 ws=<Zephyr の west workspace>
@@ -282,7 +282,7 @@ crate はアプリ（`apps/`、署名されたパッケージとしてサンド�
 イメージに直接リンクされる信頼側のコードなので、`supervisor/` の下に置いた。
 
 - `ui/cluster.slint`（メータークラスター）、`ui/medmon.slint`（医療モニター）、`ui/gauge-parts.slint`:
-  yakogl `9f592545` の `examples/slint/ui/` から写し、以後このリポジトリで持つ（Apache-2.0、各ファイルの
+  2026-11-06 時点の yakogl の `examples/slint/ui/` から写し、以後このリポジトリで持つ（Apache-2.0、各ファイルの
   先頭に出所）。写したあとの変更: AM62P では燃料のセグメントとリットルを R5F が描くので
   `app-draws-fuel`（既定 off）で描き分ける、医療モニターの窓の地は黒、`standalone` の医療モニターは
   安全レイヤのフレーム番号も描く、Slint ロゴは `supervisor/rich_ui/ui/assets/` に置く。

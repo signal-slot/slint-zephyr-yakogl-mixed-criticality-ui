@@ -9,8 +9,8 @@
 //! printk sink and panic handler, the `OpenGLInterface` over the caller's
 //! get-proc hook, the window adapter and platform, and the route-3 window
 //! clear -- is copied from yakogl's Slint sample
-//! (https://github.com/signal-slot/yakogl, examples/slint/rust/src/lib.rs at
-//! 9f592545eb7f, Apache-2.0): yakogl has it only inside that example crate,
+//! (https://github.com/signal-slot/yakogl, examples/slint/rust/src/lib.rs
+//! as of 2026-11-06, Apache-2.0): yakogl has it only inside that example crate,
 //! not as a crate another program could depend on. The entry points and the
 //! scene/patient/waveform setters are this repository's.
 //!
