@@ -23,6 +23,11 @@ Third-party components:
 - boards/toradex/verdin_imx95/verdin_imx95_mimx9596_m7{.dts,-pinctrl.dtsi,_defconfig}:
   derived from Zephyr's boards/nxp/imx95_evk M7 files (zephyr af17c0c8aa2a),
   Copyright 2024-2026 NXP, Apache-2.0
+- Patches to other projects (spl-imx8mp/patches/, boot-imx95/patches/,
+  zephyr/patches/, third_party/zephyr-lang-rust-patches/): each patch is
+  under the licence of the project it changes, and those projects are not
+  in this repository. spl-imx8mp/patches/u-boot/ changes U-Boot and adds
+  files marked GPL-2.0+ (LICENSES/GPL-2.0-or-later.txt)
 
 Images:
 - supervisor/rich_ui/ui/assets/slint-logo.png, include/mcui/slint_logo.h: the
