@@ -21,8 +21,9 @@ its own.
 There are two designs, a meter cluster and a medical monitor; the panel shows
 one at a time.
 
-A video of the demo, as it was on 2026-11-07:
-<https://x.com/task_jp/status/2119036686281953626>.
+A video of the demo on a board:
+
+https://github.com/user-attachments/assets/effe5a7b-8a7d-4b6a-9cba-1b6ac6dbfe5b
 
 The other documents (`docs/`) are in Japanese, except `platform/fw_imx8mp/`,
 which is in English.
